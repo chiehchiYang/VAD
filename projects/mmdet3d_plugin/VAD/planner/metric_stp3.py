@@ -279,9 +279,18 @@ class PlanningMetric():
             m1 = torch.logical_and(m1, torch.logical_not(gt_box_coll))
 
             ti = torch.arange(n_future)
-            obj_coll_sum[ti[m1]] += segmentation[i, ti[m1], xi[m1], yi[m1]].long()
+            
+            m1 = m1.cpu()
+            ti_cpu = ti[m1].cpu()
+            xi_cpu = xi[m1].cpu()
+            yi_cpu = yi[m1].cpu()
+            # obj_coll_sum[ti[m1]] += segmentation[i, ti[m1], xi[m1], yi[m1]].long()
+            obj_coll_sum[ti_cpu] += segmentation[i, ti_cpu, xi_cpu, yi_cpu].long()
 
             m2 = torch.logical_not(gt_box_coll)
+            ##
+            m2 = m2.cpu()
+            ##
             box_coll = self.evaluate_single_coll(trajs[i], segmentation[i], input_gt=False).to(ti.device)
             obj_box_coll_sum[ti[m2]] += (box_coll[ti[m2]]).long()
 

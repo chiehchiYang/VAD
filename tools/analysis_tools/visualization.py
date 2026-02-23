@@ -34,6 +34,47 @@ cams = ['CAM_FRONT',
  'CAM_FRONT_LEFT']
 
 
+def fig_to_bgr(fig):
+    fig.canvas.draw()
+    width, height = fig.canvas.get_width_height()
+    buf = np.frombuffer(fig.canvas.tostring_rgb(), dtype=np.uint8)
+    buf = buf.reshape(height, width, 3)
+    return cv2.cvtColor(buf, cv2.COLOR_RGB2BGR)
+
+
+def resize_to_height(img, target_h):
+    if img is None:
+        return None
+    h, w = img.shape[:2]
+    if h == target_h:
+        return img
+    new_w = max(1, int(round(w * (target_h / h))))
+    return cv2.resize(img, (new_w, target_h))
+
+BOX_EDGES = (
+    (0, 1), (1, 2), (2, 3), (3, 0),
+    (4, 5), (5, 6), (6, 7), (7, 4),
+    (0, 4), (1, 5), (2, 6), (3, 7),
+)
+
+
+def draw_pred_boxes_cv2(img, boxes, camera_intrinsic, thickness=2):
+    if img is None or camera_intrinsic is None:
+        return img
+    for box in boxes:
+        corners = box.corners()
+        if np.any(corners[2, :] <= 0.1):
+            continue
+        pts = view_points(corners, camera_intrinsic, normalize=True)[:2, :].T
+        pts = np.round(pts).astype(int)
+        color = tuple(int(c) for c in get_color(box.name))[::-1]
+        for i, j in BOX_EDGES:
+            p1 = (int(pts[i, 0]), int(pts[i, 1]))
+            p2 = (int(pts[j, 0]), int(pts[j, 1]))
+            cv2.line(img, p1, p2, color, thickness=thickness, lineType=cv2.LINE_AA)
+    return img
+
+
 def render_annotation(
         anntoken: str,
         margin: float = 10,
@@ -259,7 +300,7 @@ def get_predicted_data(sample_data_token: str,
     return data_path, box_list, cam_intrinsic
 
 
-def lidiar_render(sample_token, data, out_path=None, out_name=None, traj_use_perstep_offset=True):
+def lidar_render(sample_token, data, out_path=None, out_name=None, traj_use_perstep_offset=True):
     bbox_gt_list = []
     bbox_pred_list = []
     sample_rec = nusc.get('sample', sample_token)
@@ -312,8 +353,8 @@ def lidiar_render(sample_token, data, out_path=None, out_name=None, traj_use_per
     pred_annotations.add_boxes(sample_token, bbox_pred_list)
     # print('green is ground truth')
     # print('blue is the predited result')
-    visualize_sample(nusc, sample_token, gt_annotations, pred_annotations,
-                     savepath=out_path, traj_use_perstep_offset=traj_use_perstep_offset, pred_data=data)
+    return visualize_sample(nusc, sample_token, gt_annotations, pred_annotations,
+                            savepath=out_path, traj_use_perstep_offset=traj_use_perstep_offset, pred_data=data)
 
 
 def get_color(category_name: str):
@@ -603,9 +644,12 @@ def visualize_sample(nusc: NuScenes,
     axes.axes.yaxis.set_ticks([])
     axes.axis('off')
     fig.set_tight_layout(True)
-    fig.canvas.draw()
-    plt.savefig(savepath+'/bev_pred.png', bbox_inches='tight', dpi=200)
+    fig.subplots_adjust(left=0, right=1, top=1, bottom=0)
+    bev_img = fig_to_bgr(fig)
+    if savepath is not None:
+        plt.savefig(savepath+'/bev_pred.png', bbox_inches='tight', dpi=200)
     plt.close()
+    return bev_img
 
 
 def obtain_sensor2top(nusc,
@@ -716,8 +760,8 @@ def render_sample_data(
         to False, the colors of the lidar data represent the distance from the center of the ego vehicle.
         If show_lidarseg is True, show_panoptic will be set to False.
     """
-    lidiar_render(sample_toekn, pred_data, out_path=out_path,
-                  out_name=out_name, traj_use_perstep_offset=traj_use_perstep_offset)
+    return lidar_render(sample_toekn, pred_data, out_path=out_path,
+                        out_name=out_name, traj_use_perstep_offset=traj_use_perstep_offset)
 
 
 def parse_args():
@@ -741,15 +785,15 @@ if __name__ == '__main__':
     imgs = []
     fourcc = cv2.VideoWriter_fourcc('m', 'p', '4', 'v')
     video_path = osp.join(out_path, 'vis.mp4')
-    video = cv2.VideoWriter(video_path, fourcc, 10, (2933, 800), True)
+    left_size = (2133, 800)
+    right_size = (800, 800)
+    video_size = (left_size[0] + right_size[0], left_size[1])
+    video = cv2.VideoWriter(video_path, fourcc, 8, video_size, True)
     for id in tqdm(range(len(sample_token_list))):
         mmcv.mkdir_or_exist(out_path)
-        render_sample_data(sample_token_list[id],
-                           pred_data=bevformer_results,
-                           out_path=out_path)
-        pred_path = osp.join(out_path, 'bev_pred.png')
-        pred_img = cv2.imread(pred_path)
-        os.remove(pred_path)
+        pred_img = render_sample_data(sample_token_list[id],
+                                      pred_data=bevformer_results,
+                                      out_path=None)
 
         sample_token = sample_token_list[id]
         sample = nusc.get('sample', sample_token)
@@ -777,13 +821,10 @@ if __name__ == '__main__':
                 data_path, boxes_pred, camera_intrinsic = get_predicted_data(sample_data_token,
                                                                             box_vis_level=BoxVisibility.ANY,
                                                                             pred_anns=boxes)
-                _, boxes_gt, _ = nusc.get_sample_data(sample_data_token, box_vis_level=BoxVisibility.ANY)
+                # _, boxes_gt, _ = nusc.get_sample_data(sample_data_token, box_vis_level=BoxVisibility.ANY)
 
-                data = Image.open(data_path)
- 
-                # Show image.
-                _, ax = plt.subplots(1, 1, figsize=(6, 12))
-                ax.imshow(data)
+                cam_img = cv2.imread(data_path)
+                cam_img = draw_pred_boxes_cv2(cam_img, boxes_pred, camera_intrinsic, thickness=2)
 
                 if cam == 'CAM_FRONT':
                     lidar_sd_record =  nusc.get('sample_data', sample['data']['LIDAR_TOP'])
@@ -830,46 +871,26 @@ if __name__ == '__main__':
                     plan_traj = plan_traj[0:2, ...] / np.maximum(
                         plan_traj[2:3, ...], np.ones_like(plan_traj[2:3, ...]) * 1e-5)
                     plan_traj = plan_traj.T
-                    plan_traj = np.stack((plan_traj[:-1], plan_traj[1:]), axis=1)
-
-                    plan_vecs = None
-                    for i in range(plan_traj.shape[0]):
-                        plan_vec_i = plan_traj[i]
-                        x_linspace = np.linspace(plan_vec_i[0, 0], plan_vec_i[1, 0], 51)
-                        y_linspace = np.linspace(plan_vec_i[0, 1], plan_vec_i[1, 1], 51)
-                        xy = np.stack((x_linspace, y_linspace), axis=1)
-                        xy = np.stack((xy[:-1], xy[1:]), axis=1)
-                        if plan_vecs is None:
-                            plan_vecs = xy
-                        else:
-                            plan_vecs = np.concatenate((plan_vecs, xy), axis=0)
-
-                    cmap = 'winter'
-                    y = np.sin(np.linspace(1/2*np.pi, 3/2*np.pi, 301))
-                    colors = color_map(y[:-1], cmap)
-                    line_segments = LineCollection(plan_vecs, colors=colors, linewidths=2, linestyles='solid', cmap=cmap)
-                    ax.add_collection(line_segments)
-
-                ax.set_xlim(0, data.size[0])
-                ax.set_ylim(data.size[1], 0)
-                ax.axis('off')
-                if out_path is not None:
-                    savepath = osp.join(out_path, f'{cam}_PRED')
-                    plt.savefig(savepath, bbox_inches='tight', dpi=200, pad_inches=0.0)
-                plt.close()
-
-                # Load boxes and image.
-                data_path = osp.join(out_path, f'{cam}_PRED.png')
-                cam_img = cv2.imread(data_path)
+                    num_seg = plan_traj.shape[0] - 1
+                    if num_seg > 0:
+                        colors = cv2.applyColorMap(
+                            np.linspace(0, 255, num_seg, dtype=np.uint8).reshape(-1, 1),
+                            cv2.COLORMAP_WINTER
+                        )
+                        for i in range(num_seg):
+                            p1 = (int(round(plan_traj[i, 0])), int(round(plan_traj[i, 1])))
+                            p2 = (int(round(plan_traj[i + 1, 0])), int(round(plan_traj[i + 1, 1])))
+                            color = tuple(int(c) for c in colors[i, 0].tolist())
+                            cv2.line(cam_img, p1, p2, color, thickness=2, lineType=cv2.LINE_AA)
                 lw = 6
                 tf = max(lw - 3, 1)
                 w, h = cv2.getTextSize(cam, 0, fontScale=lw / 6, thickness=tf)[0]  # text width, height
                 # color=(0, 0, 0)
                 txt_color=(255, 255, 255)
                 cv2.putText(cam_img,
-                            cam, (10, h + 10),
+                            cam, (10, h + 30),
                             0,
-                            lw / 6,
+                            lw / 3,
                             txt_color,
                             thickness=tf,
                             lineType=cv2.LINE_AA)
@@ -884,9 +905,9 @@ if __name__ == '__main__':
         # font
         font = cv2.FONT_HERSHEY_SIMPLEX
         # fontScale
-        fontScale = 1
+        fontScale = 0.5
         # Line thickness of 2 px
-        thickness = 3
+        thickness = 1
         # org
         org = (20, 40)      
         # Blue color in BGR
@@ -894,16 +915,17 @@ if __name__ == '__main__':
         # Using cv2.putText() method
         pred_img = cv2.putText(pred_img, 'BEV', org, font, 
                         fontScale, color, thickness, cv2.LINE_AA)
-        pred_img = cv2.putText(pred_img, plan_cmd_str, (20, 770), font, 
+        pred_img = cv2.putText(pred_img, plan_cmd_str, (20, 400), font, 
                         fontScale, color, thickness, cv2.LINE_AA)
         
         sample_img = pred_img
         cam_img_top = cv2.hconcat([cam_imgs[0], cam_imgs[1], cam_imgs[2]])
         cam_img_down = cv2.hconcat([cam_imgs[3], cam_imgs[4], cam_imgs[5]])
         cam_img = cv2.vconcat([cam_img_top, cam_img_down])
-        size = (2133, 800)
-        cam_img = cv2.resize(cam_img, size)
+        cam_img = cv2.resize(cam_img, left_size)
+        sample_img = cv2.resize(sample_img, right_size)
         vis_img = cv2.hconcat([cam_img, sample_img])
+        vis_img = cv2.resize(vis_img, video_size)
 
         video.write(vis_img)
     

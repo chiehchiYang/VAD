@@ -127,3 +127,12 @@ dmypy.json
 
 # Pyre type checker
 .pyre/
+
+# checkpoints
+ckpts/
+# nusc data
+data/
+
+output*/
+test/
+vis/

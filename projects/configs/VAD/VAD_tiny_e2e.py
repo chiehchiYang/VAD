@@ -28,6 +28,8 @@ map_fixed_ptsnum_per_pred_line = 20
 map_eval_use_same_gt_sample_num_flag = True
 map_num_classes = len(map_classes)
 
+batch_size = 2
+
 input_modality = dict(
     use_lidar=False,
     use_camera=True,
@@ -355,7 +357,7 @@ test_pipeline = [
 ]
 
 data = dict(
-    samples_per_gpu=1,
+    samples_per_gpu=batch_size,
     workers_per_gpu=4,
     train=dict(
         type=dataset_type,
@@ -430,7 +432,7 @@ log_config = dict(
     interval=100,
     hooks=[
         dict(type='TextLoggerHook'),
-        dict(type='TensorboardLoggerHook')
+        # dict(type='TensorboardLoggerHook')
     ])
 # fp16 = dict(loss_scale=512.)
 # find_unused_parameters = True
