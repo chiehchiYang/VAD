@@ -1059,6 +1059,9 @@ class VADLLaVA(VAD):
         bbox_result["llava_status"] = llava_out["status"]
         bbox_result["llava_error"] = llava_out["error"]
         bbox_result["llava_response"] = llava_out["response"]
+        # Preserve original vision planner output for downstream analysis/visualization.
+        if "ego_fut_preds" in bbox_result and "ego_fut_preds_vision" not in bbox_result:
+            bbox_result["ego_fut_preds_vision"] = bbox_result["ego_fut_preds"].clone()
         if llava_out["waypoints"] is None:
             bbox_result["llava_waypoints"] = None
             return

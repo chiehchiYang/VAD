@@ -11,6 +11,8 @@ import cv2
 import mmcv
 import torch
 import numpy as np
+import matplotlib
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib import rcParams
 from pyquaternion import Quaternion
@@ -25,6 +27,8 @@ from nuscenes.utils.geometry_utils import view_points, box_in_image, BoxVisibili
 from projects.mmdet3d_plugin.core.bbox.structures.nuscenes_box import CustomNuscenesBox, CustomDetectionBox, color_map
 from projects.mmdet3d_plugin.datasets.nuscenes_vad_dataset import VectorizedLocalMap, LiDARInstanceLines
 
+plt.ioff()
+
 
 cams = ['CAM_FRONT',
  'CAM_FRONT_RIGHT',
@@ -34,12 +38,32 @@ cams = ['CAM_FRONT',
  'CAM_FRONT_LEFT']
 
 
+_bev_fig = None
+_bev_ax = None
+
+
+def _get_bev_canvas(figsize=(4, 4)):
+    global _bev_fig, _bev_ax
+    if _bev_fig is None or _bev_ax is None:
+        _bev_fig, _bev_ax = plt.subplots(1, 1, figsize=figsize)
+    else:
+        _bev_ax.cla()
+        _bev_fig.set_size_inches(figsize[0], figsize[1], forward=True)
+    return _bev_fig, _bev_ax
+
+
 def fig_to_bgr(fig):
     fig.canvas.draw()
     width, height = fig.canvas.get_width_height()
     buf = np.frombuffer(fig.canvas.tostring_rgb(), dtype=np.uint8)
     buf = buf.reshape(height, width, 3)
     return cv2.cvtColor(buf, cv2.COLOR_RGB2BGR)
+
+
+def get_plan_result(plan_data, sample_token):
+    if plan_data is not None and 'plan_results' in plan_data and sample_token in plan_data['plan_results']:
+        return plan_data['plan_results'][sample_token]
+    return None
 
 
 def resize_to_height(img, target_h):
@@ -300,7 +324,8 @@ def get_predicted_data(sample_data_token: str,
     return data_path, box_list, cam_intrinsic
 
 
-def lidar_render(sample_token, data, out_path=None, out_name=None, traj_use_perstep_offset=True):
+def lidar_render(sample_token, data, out_path=None, out_name=None, traj_use_perstep_offset=True,
+                 plan_data_b=None):
     bbox_gt_list = []
     bbox_pred_list = []
     sample_rec = nusc.get('sample', sample_token)
@@ -347,14 +372,19 @@ def lidar_render(sample_token, data, out_path=None, out_name=None, traj_use_pers
             detection_name=content['detection_name'],
             detection_score=-1.0 if 'detection_score' not in content else float(content['detection_score']),
             attribute_name=content['attribute_name']))
+
     gt_annotations = EvalBoxes()
     pred_annotations = EvalBoxes()
     gt_annotations.add_boxes(sample_token, bbox_gt_list)
     pred_annotations.add_boxes(sample_token, bbox_pred_list)
+
     # print('green is ground truth')
     # print('blue is the predited result')
-    return visualize_sample(nusc, sample_token, gt_annotations, pred_annotations,
-                            savepath=out_path, traj_use_perstep_offset=traj_use_perstep_offset, pred_data=data)
+    return visualize_sample(
+        nusc, sample_token, gt_annotations, pred_annotations,
+        savepath=out_path, traj_use_perstep_offset=traj_use_perstep_offset,
+        pred_data=data, plan_data_b=plan_data_b
+    )
 
 
 def get_color(category_name: str):
@@ -541,7 +571,8 @@ def visualize_sample(nusc: NuScenes,
                      map_fixed_ptsnum_per_line=20,
                      gt_format=['fixed_num_pts'],
                      colors_plt = ['cornflowerblue', 'royalblue', 'slategrey'],
-                     pred_data = None) -> None:
+                     pred_data = None,
+                     plan_data_b = None) -> None:
     """
     Visualizes a sample from BEV with annotations and detection results.
     :param nusc: NuScenes object.
@@ -559,6 +590,7 @@ def visualize_sample(nusc: NuScenes,
     sd_record = nusc.get('sample_data', sample_rec['data']['LIDAR_TOP'])
     cs_record = nusc.get('calibrated_sensor', sd_record['calibrated_sensor_token'])
     pose_record = nusc.get('ego_pose', sd_record['ego_pose_token'])
+
     # Get boxes.
     boxes_gt_global = gt_boxes[sample_token]
     boxes_est_global = pred_boxes[sample_token]
@@ -566,14 +598,22 @@ def visualize_sample(nusc: NuScenes,
     boxes_gt = boxes_to_sensor(boxes_gt_global, pose_record, cs_record)
     # Map EST boxes to lidar.
     boxes_est = boxes_to_sensor(boxes_est_global, pose_record, cs_record)
+
     # Add scores to EST boxes.
     for box_est, box_est_global in zip(boxes_est, boxes_est_global):
         box_est.score = box_est_global.detection_score
 
     # Init axes.
-    fig, axes = plt.subplots(1, 1, figsize=(4, 4))
-    plt.xlim(xmin=-30, xmax=30)
-    plt.ylim(ymin=-30, ymax=30)
+    fig, axes = _get_bev_canvas(figsize=(4, 4))
+    axes.set_xlim(xmin=-30, xmax=30)
+    axes.set_ylim(ymin=-30, ymax=30)
+
+    # Range filters.
+    box_x_min, box_x_max = pc_range[0], pc_range[3]
+    box_y_min, box_y_max = pc_range[1], pc_range[4]
+    box_z_min, box_z_max = pc_range[2], pc_range[5]
+    map_x_min, map_x_max = map_pc_range[0], map_pc_range[3]
+    map_y_min, map_y_max = map_pc_range[1], map_pc_range[4]
 
     # Show Pred Map
     result_dic = pred_data['map_results'][sample_token]['vectors']
@@ -581,10 +621,20 @@ def visualize_sample(nusc: NuScenes,
     for vector in result_dic:
         if vector['confidence_level'] < 0.6:
             continue
-        pred_pts_3d = vector['pts']
+        pred_pts_3d = np.asarray(vector['pts'])
+        if pred_pts_3d.ndim != 2 or pred_pts_3d.shape[0] < 2:
+            continue
+        # Keep only points inside map_pc_range in BEV.
+        in_range = (
+            (pred_pts_3d[:, 0] >= map_x_min) & (pred_pts_3d[:, 0] <= map_x_max) &
+            (pred_pts_3d[:, 1] >= map_y_min) & (pred_pts_3d[:, 1] <= map_y_max)
+        )
+        pred_pts_3d = pred_pts_3d[in_range]
+        if pred_pts_3d.shape[0] < 2:
+            continue
         pred_label_3d = vector['type']
-        pts_x = np.array([pt[0] for pt in pred_pts_3d])
-        pts_y = np.array([pt[1] for pt in pred_pts_3d])
+        pts_x = pred_pts_3d[:, 0]
+        pts_y = pred_pts_3d[:, 1]
 
         axes.plot(pts_x, pts_y, color=colors_plt[pred_label_3d],linewidth=1,alpha=0.8,zorder=-1)
         axes.scatter(pts_x, pts_y, color=colors_plt[pred_label_3d],s=1,alpha=0.8,zorder=-1)  
@@ -598,7 +648,14 @@ def visualize_sample(nusc: NuScenes,
             continue
         # Show only predictions with a high score.
         assert not np.isnan(box.score), 'Error: Box score cannot be NaN!'
-        if box.score < conf_th or abs(box.center[0]) > 15 or abs(box.center[1]) > 30:
+        center_x, center_y, center_z = box.center[0], box.center[1], box.center[2]
+        if box.score < conf_th:
+            continue
+        if center_x < box_x_min or center_x > box_x_max:
+            continue
+        if center_y < box_y_min or center_y > box_y_max:
+            continue
+        if center_z < box_z_min or center_z > box_z_max:
             continue
         box.render(axes, view=np.eye(4), colors=('tomato', 'tomato', 'tomato'), linewidth=1, box_idx=None)
         # if box.name in ['pedestrian']:
@@ -609,36 +666,44 @@ def visualize_sample(nusc: NuScenes,
         else:
             box.render_fut_trajs_coords(axes, color='tomato', linewidth=1)
 
-    # Show Planning.
-    axes.plot([-0.9, -0.9], [-2, 2], color='mediumseagreen', linewidth=1, alpha=0.8)
-    axes.plot([-0.9, 0.9], [2, 2], color='mediumseagreen', linewidth=1, alpha=0.8)
-    axes.plot([0.9, 0.9], [2, -2], color='mediumseagreen', linewidth=1, alpha=0.8)
-    axes.plot([0.9, -0.9], [-2, -2], color='mediumseagreen', linewidth=1, alpha=0.8)
-    axes.plot([0.0, 0.0], [0.0, 2], color='mediumseagreen', linewidth=1, alpha=0.8)
-    plan_cmd = np.argmax(pred_data['plan_results'][sample_token][1][0,0,0])
-    plan_traj = pred_data['plan_results'][sample_token][0][plan_cmd]
-    plan_traj[abs(plan_traj) < 0.01] = 0.0
-    plan_traj = plan_traj.cumsum(axis=0)
-    plan_traj = np.concatenate((np.zeros((1, plan_traj.shape[1])), plan_traj), axis=0)
-    plan_traj = np.stack((plan_traj[:-1], plan_traj[1:]), axis=1)
+    # Show Planning (always draw A; draw B if provided for this sample).
+    def _draw_one_plan(plan_item, box_color, cmap_name):
+        axes.plot([-0.9, -0.9], [-2, 2], color=box_color, linewidth=1, alpha=0.8)
+        axes.plot([-0.9, 0.9], [2, 2], color=box_color, linewidth=1, alpha=0.8)
+        axes.plot([0.9, 0.9], [2, -2], color=box_color, linewidth=1, alpha=0.8)
+        axes.plot([0.9, -0.9], [-2, -2], color=box_color, linewidth=1, alpha=0.8)
+        axes.plot([0.0, 0.0], [0.0, 2], color=box_color, linewidth=1, alpha=0.8)
 
-    plan_vecs = None
-    for i in range(plan_traj.shape[0]):
-        plan_vec_i = plan_traj[i]
-        x_linspace = np.linspace(plan_vec_i[0, 0], plan_vec_i[1, 0], 51)
-        y_linspace = np.linspace(plan_vec_i[0, 1], plan_vec_i[1, 1], 51)
-        xy = np.stack((x_linspace, y_linspace), axis=1)
-        xy = np.stack((xy[:-1], xy[1:]), axis=1)
-        if plan_vecs is None:
-            plan_vecs = xy
-        else:
-            plan_vecs = np.concatenate((plan_vecs, xy), axis=0)
+        plan_cmd = np.argmax(plan_item[1][0, 0, 0])
+        plan_traj = plan_item[0][plan_cmd]
+        plan_traj[abs(plan_traj) < 0.01] = 0.0
+        plan_traj = plan_traj.cumsum(axis=0)
+        plan_traj = np.concatenate((np.zeros((1, plan_traj.shape[1])), plan_traj), axis=0)
+        plan_traj = np.stack((plan_traj[:-1], plan_traj[1:]), axis=1)
 
-    cmap = 'winter'
-    y = np.sin(np.linspace(1/2*np.pi, 3/2*np.pi, 301))
-    colors = color_map(y[:-1], cmap)
-    line_segments = LineCollection(plan_vecs, colors=colors, linewidths=1, linestyles='solid', cmap=cmap)
-    axes.add_collection(line_segments)
+        plan_vecs = None
+        for i in range(plan_traj.shape[0]):
+            plan_vec_i = plan_traj[i]
+            x_linspace = np.linspace(plan_vec_i[0, 0], plan_vec_i[1, 0], 51)
+            y_linspace = np.linspace(plan_vec_i[0, 1], plan_vec_i[1, 1], 51)
+            xy = np.stack((x_linspace, y_linspace), axis=1)
+            xy = np.stack((xy[:-1], xy[1:]), axis=1)
+            if plan_vecs is None:
+                plan_vecs = xy
+            else:
+                plan_vecs = np.concatenate((plan_vecs, xy), axis=0)
+
+        y = np.sin(np.linspace(1/2*np.pi, 3/2*np.pi, 301))
+        colors = color_map(y[:-1], cmap_name)
+        line_segments = LineCollection(plan_vecs, colors=colors, linewidths=1, linestyles='solid', cmap=cmap_name)
+        axes.add_collection(line_segments)
+
+    plan_item_a = get_plan_result(pred_data, sample_token)
+    if plan_item_a is not None:
+        _draw_one_plan(plan_item_a, box_color='mediumseagreen', cmap_name='winter')
+    plan_item_b = get_plan_result(plan_data_b, sample_token)
+    if plan_item_b is not None:
+        _draw_one_plan(plan_item_b, box_color='darkorange', cmap_name='autumn')
 
     axes.axes.xaxis.set_ticks([])
     axes.axes.yaxis.set_ticks([])
@@ -646,9 +711,9 @@ def visualize_sample(nusc: NuScenes,
     fig.set_tight_layout(True)
     fig.subplots_adjust(left=0, right=1, top=1, bottom=0)
     bev_img = fig_to_bgr(fig)
+
     if savepath is not None:
         plt.savefig(savepath+'/bev_pred.png', bbox_inches='tight', dpi=200)
-    plt.close()
     return bev_img
 
 
@@ -732,7 +797,8 @@ def render_sample_data(
         verbose: bool = True,
         show_panoptic: bool = False,
         pred_data=None,
-        traj_use_perstep_offset: bool = True
+        traj_use_perstep_offset: bool = True,
+        plan_data_b=None
       ) -> None:
     """
     Render sample data onto axis.
@@ -761,12 +827,15 @@ def render_sample_data(
         If show_lidarseg is True, show_panoptic will be set to False.
     """
     return lidar_render(sample_toekn, pred_data, out_path=out_path,
-                        out_name=out_name, traj_use_perstep_offset=traj_use_perstep_offset)
+                        out_name=out_name, traj_use_perstep_offset=traj_use_perstep_offset,
+                        plan_data_b=plan_data_b)
 
 
 def parse_args():
     parser = argparse.ArgumentParser(description='Visualize VAD predictions')
     parser.add_argument('--result-path', help='inference result file path')
+    parser.add_argument('--result-path-b', default=None,
+                        help='optional second result file; use planning from B only')
     parser.add_argument('--save-path', help='the dir to save visualization results')
     args = parser.parse_args()
 
@@ -776,8 +845,10 @@ def parse_args():
 if __name__ == '__main__':
     args = parse_args()
     inference_result_path = args.result_path
+    inference_result_path_b = args.result_path_b
     out_path = args.save_path
     bevformer_results = mmcv.load(inference_result_path)
+    bevformer_results_b = mmcv.load(inference_result_path_b) if inference_result_path_b else None
     sample_token_list = list(bevformer_results['results'].keys())
 
     nusc = NuScenes(version='v1.0-trainval', dataroot='./data/nuscenes', verbose=True)
@@ -791,9 +862,11 @@ if __name__ == '__main__':
     video = cv2.VideoWriter(video_path, fourcc, 8, video_size, True)
     for id in tqdm(range(len(sample_token_list))):
         mmcv.mkdir_or_exist(out_path)
+        plan_data_b = bevformer_results_b if bevformer_results_b is not None else None
         pred_img = render_sample_data(sample_token_list[id],
                                       pred_data=bevformer_results,
-                                      out_path=None)
+                                      out_path=None,
+                                      plan_data_b=plan_data_b)
 
         sample_token = sample_token_list[id]
         sample = nusc.get('sample', sample_token)
@@ -833,24 +906,6 @@ if __name__ == '__main__':
 
                     # get plan traj [x,y,z,w] quaternion, w=1
                     # we set z=-1 to get points near the ground in lidar coord system
-                    plan_cmd = np.argmax(bevformer_results['plan_results'][sample_token][1][0,0,0])
-                    plan_traj = bevformer_results['plan_results'][sample_token][0][plan_cmd]
-                    plan_traj[abs(plan_traj) < 0.01] = 0.0
-                    plan_traj = plan_traj.cumsum(axis=0)
-
-                    plan_traj = np.concatenate((
-                        plan_traj[:, [0]],
-                        plan_traj[:, [1]],
-                        -1.0*np.ones((plan_traj.shape[0], 1)),
-                        np.ones((plan_traj.shape[0], 1)),
-                    ), axis=1)
-                    # add the start point in lcf
-                    plan_traj = np.concatenate((np.zeros((1, plan_traj.shape[1])), plan_traj), axis=0)
-                    # plan_traj[0, :2] = 2*plan_traj[1, :2] - plan_traj[2, :2]
-                    plan_traj[0, 0] = 0.3
-                    plan_traj[0, 2] = -1.0
-                    plan_traj[0, 3] = 1.0
-
                     l2e_r = lidar_cs_record['rotation']
                     l2e_t = lidar_cs_record['translation']
                     e2g_r = lidar_pose_record['rotation']
@@ -867,21 +922,46 @@ if __name__ == '__main__':
                     viewpad = np.eye(4)
                     viewpad[:camera_intrinsic.shape[0], :camera_intrinsic.shape[1]] = camera_intrinsic
                     lidar2img_rt = (viewpad @ lidar2cam_rt.T)
-                    plan_traj = lidar2img_rt @ plan_traj.T
-                    plan_traj = plan_traj[0:2, ...] / np.maximum(
-                        plan_traj[2:3, ...], np.ones_like(plan_traj[2:3, ...]) * 1e-5)
-                    plan_traj = plan_traj.T
-                    num_seg = plan_traj.shape[0] - 1
-                    if num_seg > 0:
-                        colors = cv2.applyColorMap(
-                            np.linspace(0, 255, num_seg, dtype=np.uint8).reshape(-1, 1),
-                            cv2.COLORMAP_WINTER
-                        )
-                        for i in range(num_seg):
-                            p1 = (int(round(plan_traj[i, 0])), int(round(plan_traj[i, 1])))
-                            p2 = (int(round(plan_traj[i + 1, 0])), int(round(plan_traj[i + 1, 1])))
-                            color = tuple(int(c) for c in colors[i, 0].tolist())
-                            cv2.line(cam_img, p1, p2, color, thickness=2, lineType=cv2.LINE_AA)
+
+                    def _draw_cam_plan(plan_item, colormap):
+                        plan_cmd = np.argmax(plan_item[1][0,0,0])
+                        plan_traj = plan_item[0][plan_cmd]
+                        plan_traj[abs(plan_traj) < 0.01] = 0.0
+                        plan_traj = plan_traj.cumsum(axis=0)
+                        plan_traj = np.concatenate((
+                            plan_traj[:, [0]],
+                            plan_traj[:, [1]],
+                            -1.0*np.ones((plan_traj.shape[0], 1)),
+                            np.ones((plan_traj.shape[0], 1)),
+                        ), axis=1)
+                        plan_traj = np.concatenate((np.zeros((1, plan_traj.shape[1])), plan_traj), axis=0)
+                        plan_traj[0, 0] = 0.3
+                        plan_traj[0, 2] = -1.0
+                        plan_traj[0, 3] = 1.0
+
+                        plan_traj = lidar2img_rt @ plan_traj.T
+                        plan_traj = plan_traj[0:2, ...] / np.maximum(
+                            plan_traj[2:3, ...], np.ones_like(plan_traj[2:3, ...]) * 1e-5)
+                        plan_traj = plan_traj.T
+                        num_seg = plan_traj.shape[0] - 1
+                        if num_seg > 0:
+                            colors = cv2.applyColorMap(
+                                np.linspace(0, 255, num_seg, dtype=np.uint8).reshape(-1, 1),
+                                colormap
+                            )
+                            for i in range(num_seg):
+                                p1 = (int(round(plan_traj[i, 0])), int(round(plan_traj[i, 1])))
+                                p2 = (int(round(plan_traj[i + 1, 0])), int(round(plan_traj[i + 1, 1])))
+                                color = tuple(int(c) for c in colors[i, 0].tolist())
+                                cv2.line(cam_img, p1, p2, color, thickness=2, lineType=cv2.LINE_AA)
+
+                    plan_item_a = get_plan_result(bevformer_results, sample_token)
+                    if plan_item_a is not None:
+                        _draw_cam_plan(plan_item_a, cv2.COLORMAP_WINTER)
+                    plan_item_b = get_plan_result(bevformer_results_b, sample_token)
+                    if plan_item_b is not None:
+                        _draw_cam_plan(plan_item_b, cv2.COLORMAP_AUTUMN)
+
                 lw = 6
                 tf = max(lw - 3, 1)
                 w, h = cv2.getTextSize(cam, 0, fontScale=lw / 6, thickness=tf)[0]  # text width, height
@@ -898,9 +978,11 @@ if __name__ == '__main__':
             else:
                 raise ValueError("Error: Unknown sensor modality!")
 
-        plan_cmd = np.argmax(bevformer_results['plan_results'][sample_token][1][0,0,0])
         cmd_list = ['Turn Right', 'Turn Left', 'Go Straight']
-        plan_cmd_str = cmd_list[plan_cmd]
+        plan_item_a = get_plan_result(bevformer_results, sample_token)
+        plan_cmd_a = np.argmax(plan_item_a[1][0,0,0]) if plan_item_a is not None else None
+        plan_cmd_a_str = cmd_list[plan_cmd_a] if plan_cmd_a is not None else "N/A"
+
         pred_img = cv2.copyMakeBorder(pred_img, 10, 10, 10, 10, cv2.BORDER_CONSTANT, None, value = 0)
         # font
         font = cv2.FONT_HERSHEY_SIMPLEX
@@ -915,7 +997,7 @@ if __name__ == '__main__':
         # Using cv2.putText() method
         pred_img = cv2.putText(pred_img, 'BEV', org, font, 
                         fontScale, color, thickness, cv2.LINE_AA)
-        pred_img = cv2.putText(pred_img, plan_cmd_str, (20, 400), font, 
+        pred_img = cv2.putText(pred_img, plan_cmd_a_str, (20, 400), font, 
                         fontScale, color, thickness, cv2.LINE_AA)
         
         sample_img = pred_img
@@ -930,4 +1012,6 @@ if __name__ == '__main__':
         video.write(vis_img)
     
     video.release()
+    if _bev_fig is not None:
+        plt.close(_bev_fig)
     cv2.destroyAllWindows()

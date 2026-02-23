@@ -1466,6 +1466,8 @@ class VADCustomNuScenesDataset(NuScenesDataset):
         map_mapped_class_names = self.MAPCLASSES
 
         plan_annos = {}
+        plan_annos_vision = {}
+        plan_annos_mllm = {}
 
         print('Start to convert detection format...')
         for sample_id, det in enumerate(mmcv.track_iter_progress(results)):
@@ -1474,6 +1476,10 @@ class VADCustomNuScenesDataset(NuScenesDataset):
             sample_token = self.data_infos[sample_id]['token']
 
             plan_annos[sample_token] = [det['ego_fut_preds'], det['ego_fut_cmd']]
+            if 'ego_fut_preds_vision' in det:
+                plan_annos_vision[sample_token] = [det['ego_fut_preds_vision'], det['ego_fut_cmd']]
+            if 'ego_fut_preds_llava' in det:
+                plan_annos_mllm[sample_token] = [det['ego_fut_preds_llava'], det['ego_fut_cmd']]
 
             boxes = lidar_nusc_box_to_global(self.data_infos[sample_id], boxes,
                                              det_mapped_class_names,
@@ -1553,6 +1559,10 @@ class VADCustomNuScenesDataset(NuScenesDataset):
             'plan_results': plan_annos
             # 'GTs': gt_annos
         }
+        if len(plan_annos_vision) > 0:
+            nusc_submissions['plan_results_vision'] = plan_annos_vision
+        if len(plan_annos_mllm) > 0:
+            nusc_submissions['plan_results_mllm'] = plan_annos_mllm
 
         mmcv.mkdir_or_exist(jsonfile_prefix)
         if self.use_pkl_result:
