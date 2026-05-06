@@ -860,6 +860,7 @@ if __name__ == '__main__':
     right_size = (800, 800)
     video_size = (left_size[0] + right_size[0], left_size[1])
     video = cv2.VideoWriter(video_path, fourcc, 8, video_size, True)
+    idx = 0
     for id in tqdm(range(len(sample_token_list))):
         mmcv.mkdir_or_exist(out_path)
         plan_data_b = bevformer_results_b if bevformer_results_b is not None else None
@@ -997,9 +998,13 @@ if __name__ == '__main__':
         # Using cv2.putText() method
         pred_img = cv2.putText(pred_img, 'BEV', org, font, 
                         fontScale, color, thickness, cv2.LINE_AA)
+        pred_img = cv2.putText(pred_img, f"Sample idx: {idx}", (20, 60), font, 
+                        fontScale, color, thickness, cv2.LINE_AA)
+        pred_img = cv2.putText(pred_img, str(sample_token), (20, 80), font, 
+                        fontScale, color, thickness, cv2.LINE_AA)
         pred_img = cv2.putText(pred_img, plan_cmd_a_str, (20, 400), font, 
                         fontScale, color, thickness, cv2.LINE_AA)
-        
+        idx += 1
         sample_img = pred_img
         cam_img_top = cv2.hconcat([cam_imgs[0], cam_imgs[1], cam_imgs[2]])
         cam_img_down = cv2.hconcat([cam_imgs[3], cam_imgs[4], cam_imgs[5]])

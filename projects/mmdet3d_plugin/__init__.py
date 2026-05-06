@@ -4,7 +4,7 @@ from .core.bbox.match_costs import BBox3DL1Cost
 from .core.evaluation.eval_hooks import CustomDistEvalHook
 from .datasets.pipelines import (
   PhotoMetricDistortionMultiViewImage, PadMultiViewImage, 
-  NormalizeMultiviewImage,  CustomCollect3D)
+  NormalizeMultiviewImage,  CustomCollect3D, PrepareDriveQAMosaic)
 from .models.backbones.vovnet import VoVNet
 from .models.utils import *
 from .models.opt.adamw import AdamW2

@@ -808,6 +808,7 @@ class VADHead(DETRHead):
             'map_enc_bbox_preds': None,
             'map_enc_pts_preds': None,
             'ego_fut_preds': outputs_ego_trajs,
+            'ego_feats': ego_feats,
         }
 
         return outs

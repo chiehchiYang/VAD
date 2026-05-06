@@ -1,0 +1,734 @@
+epoch 30:
+-------------- Planning --------------
+gt_car:4.503418636452432
+gt_pedestrian:2.099042781793319
+cnt_ade_car:3.59992185973823
+cnt_ade_pedestrian:1.090252002344208
+cnt_fde_car:3.4041805040046884
+cnt_fde_pedestrian:0.9699159992185974
+hit_car:3.0199257667513186
+hit_pedestrian:0.8112912678257472
+fp_car:0.4682555186559875
+fp_pedestrian:0.24731392850166048
+ADE_car:2.945916175842285
+ADE_pedestrian:0.9939137101173401
+FDE_car:3.626091241836548
+FDE_pedestrian:1.1730433702468872
+MR_car:0.3842547372533698
+MR_pedestrian:0.15862473139285016
+plan_L2_1s:0.322034805879873
+plan_L2_2s:0.5540811045624446
+plan_L2_3s:0.85980155672444
+plan_obj_col_1s:0.0
+plan_obj_col_2s:0.0
+plan_obj_col_3s:0.0
+plan_obj_box_col_1s:0.0014651299081851923
+plan_obj_box_col_2s:0.0019535065442469234
+plan_obj_box_col_3s:0.004004688471014273
+fut_valid_flag:1.0
+
+Evaluating bboxes of pts_bbox
+mAP: 0.2630
+mATE: 0.6662
+mASE: 0.2927
+mAOE: 0.5486
+mAVE: 0.4577
+mAAE: 0.2898
+NDS: 0.4060
+Eval time: 27.9s
+
+avg: 0.579
+
+epoch 25:
+-------------- Planning --------------
+gt_car:4.503418636452432
+gt_pedestrian:2.099042781793319  
+cnt_ade_car:3.593475288142215
+cnt_ade_pedestrian:1.0851728853291658
+cnt_fde_car:3.4008595428794686   
+cnt_fde_pedestrian:0.9665950380933777
+hit_car:3.0283258448915804
+hit_pedestrian:0.8081656573549522
+fp_car:0.45692518069935534
+fp_pedestrian:0.25161164289900373
+ADE_car:2.9178316593170166
+ADE_pedestrian:0.9873119592666626
+FDE_car:3.5615720748901367
+FDE_pedestrian:1.1676520109176636
+MR_car:0.37253369798788827
+MR_pedestrian:0.15842938073842547
+plan_L2_1s:0.32664531178853445   
+plan_L2_2s:0.5656178271629989
+plan_L2_3s:0.8784847807469659
+plan_obj_col_1s:0.0
+plan_obj_col_2s:0.0
+plan_obj_col_3s:0.0
+plan_obj_box_col_1s:0.001172103926548154
+plan_obj_box_col_2s:0.0019535065442469234
+plan_obj_box_col_3s:0.005144233986208462
+fut_valid_flag:1.0
+
+Evaluating bboxes of pts_bbox
+mAP: 0.2660
+mATE: 0.6738
+mASE: 0.2932
+mAOE: 0.5839
+mAVE: 0.4531
+mAAE: 0.2857
+NDS: 0.4040
+Eval time: 27.6s
+
+avg: 0.590
+
+epoch 9:
+plan_L2_1s:0.31008203043269467
+plan_L2_2s:0.5438231405156476
+plan_L2_3s:0.849146878351804
+plan_obj_col_1s:0.0
+plan_obj_col_2s:0.0
+plan_obj_col_3s:3.255844337443258e-05
+plan_obj_box_col_1s:0.001172103926548154
+plan_obj_box_col_2s:0.0017581558898222308
+plan_obj_box_col_3s:0.0037116624981100893
+fut_valid_flag:1.0
+
+Evaluating bboxes of pts_bbox
+mAP: 0.2593
+mATE: 0.7038
+mASE: 0.2933
+mAOE: 0.6246
+mAVE: 0.5620
+mAAE: 0.2723
+NDS: 0.3841
+Eval time: 29.5s
+
+avg: 0.566
+
+drivelm v2
+epoch 10:
+
+-------------- Planning --------------
+gt_car:4.503418636452432
+gt_pedestrian:2.099042781793319
+cnt_ade_car:3.532135182652862
+cnt_ade_pedestrian:0.9941394803672592
+cnt_fde_car:3.343426450478609
+cnt_fde_pedestrian:0.8888454776323501
+hit_car:2.9998046493455752
+hit_pedestrian:0.7606954483297519
+fp_car:0.4051572572768119
+fp_pedestrian:0.2109787067786677
+ADE_car:2.8064184188842773
+ADE_pedestrian:0.86664217710495
+FDE_car:3.4442849159240723
+FDE_pedestrian:1.0015391111373901
+MR_car:0.3436218011330338
+MR_pedestrian:0.12815002930259817
+plan_L2_1s:0.3197155323167328
+plan_L2_2s:0.5488658861937707
+plan_L2_3s:0.8489522262985164
+plan_obj_col_1s:0.0
+plan_obj_col_2s:0.0
+plan_obj_col_3s:3.255844337443258e-05
+plan_obj_box_col_1s:0.0008790779449111154
+plan_obj_box_col_2s:0.0013674545809728462
+plan_obj_box_col_3s:0.0025721170032925616
+fut_valid_flag:1.0
+
+epoch 9:
+-------------- Motion Prediction --------------
+EPA_car: 0.6092699431744242
+EPA_pedestrian: 0.30618892508143325
+ADE_car: 0.7752818465232849
+ADE_pedestrian: 0.8837386965751648
+FDE_car: 1.0267951488494873
+FDE_pedestrian: 1.2150667905807495
+MR_car: 0.10327589248956066
+MR_pedestrian: 0.17251712328767124
+-------------- Planning --------------
+gt_car:4.503418636452432
+gt_pedestrian:2.099042781793319
+cnt_ade_car:3.5114280132838447
+cnt_ade_pedestrian:1.0160187536628247
+cnt_fde_car:3.3223285798007423
+cnt_fde_pedestrian:0.9124829068177378
+hit_car:2.98085563586638
+hit_pedestrian:0.7550302793514359
+fp_car:0.3914827114670834
+fp_pedestrian:0.18929478413752687
+ADE_car:2.807114601135254
+ADE_pedestrian:0.9224872589111328
+FDE_car:3.4113852977752686
+FDE_pedestrian:1.1092387437820435
+MR_car:0.34147294393436217
+MR_pedestrian:0.157452627466302
+plan_L2_1s:0.28783915231625573
+plan_L2_2s:0.5005019858047428
+plan_L2_3s:0.7915674313069663
+plan_obj_col_1s:0.0
+plan_obj_col_2s:0.0
+plan_obj_col_3s:0.0
+plan_obj_box_col_1s:0.0007814026176987692
+plan_obj_box_col_2s:0.0014162922445790193
+plan_obj_box_col_3s:0.003288402740064369
+fut_valid_flag:1.0
+
+mAP: 0.2721
+mATE: 0.7141
+mASE: 0.2928
+mAOE: 0.5954
+mAVE: 0.4879
+mAAE: 0.2780
+NDS: 0.3992 
+
+drivelm synthetic
+epoch 10:
+-------------- Planning --------------
+gt_car:4.503418636452432
+gt_pedestrian:2.099042781793319
+cnt_ade_car:3.3168587614768508
+cnt_ade_pedestrian:0.876147685094745
+cnt_fde_car:3.142215276421176
+cnt_fde_pedestrian:0.7884352412580582
+hit_car:2.7857003320961127
+hit_pedestrian:0.6470013674545809
+fp_car:0.37097089275249073
+fp_pedestrian:0.13537800351631177
+ADE_car:2.769723653793335
+ADE_pedestrian:0.8008489608764648
+FDE_car:3.4441099166870117
+FDE_pedestrian:0.9534943103790283
+MR_car:0.3565149443250635
+MR_pedestrian:0.14143387380347724
+plan_L2_1s:0.31317159234959846
+plan_L2_2s:0.5434819458235906
+plan_L2_3s:0.844667622327774
+plan_obj_col_1s:0.0
+plan_obj_col_2s:0.0
+plan_obj_col_3s:3.255844337443258e-05
+plan_obj_box_col_1s:0.0009767532721234617
+plan_obj_box_col_2s:0.0014162922445790193
+plan_obj_box_col_3s:0.0028325845240894576
+fut_valid_flag:1.0
+
+mAP: 0.2595
+mATE: 0.7198
+mASE: 0.2921
+mAOE: 0.6965
+mAVE: 0.5451
+mAAE: 0.2700
+NDS: 0.3774
+Eval time: 23.3s
+
+epoch 9:
+-------------- Planning --------------
+gt_car:4.503418636452432
+gt_pedestrian:2.099042781793319
+cnt_ade_car:3.2623559288923616
+cnt_ade_pedestrian:0.8792732955655401
+cnt_fde_car:3.094549716741551
+cnt_fde_pedestrian:0.7874584879859348
+hit_car:2.747216253174448
+hit_pedestrian:0.6776714201992576
+fp_car:0.36550107442859936
+fp_pedestrian:0.12775932799374878
+ADE_car:2.746319532394409
+ADE_pedestrian:0.7443916201591492
+FDE_car:3.3966076374053955
+FDE_pedestrian:0.8726849555969238
+MR_car:0.34733346356710293
+MR_pedestrian:0.10978706778667709
+plan_L2_1s:0.3412830911160095
+plan_L2_2s:0.6212944647682259
+plan_L2_3s:0.9899583030687021
+plan_obj_col_1s:0.0
+plan_obj_col_2s:0.0
+plan_obj_col_3s:0.0
+plan_obj_box_col_1s:0.0014651299081851923
+plan_obj_box_col_2s:0.001855831217034577
+plan_obj_box_col_3s:0.0032558442937789846
+fut_valid_flag:1.0
+
+mAP: 0.2502
+mATE: 0.7298
+mASE: 0.2937
+mAOE: 0.7044
+mAVE: 0.5137
+mAAE: 0.2608
+NDS: 0.3748
+Eval time: 23.6s
+
+synthetic v2
+epoch 10:
+-------------- Motion Prediction --------------
+EPA_car: 0.6094000780809439
+EPA_pedestrian: 0.31642624476500697
+ADE_car: 0.7821869850158691
+ADE_pedestrian: 0.8470318913459778
+FDE_car: 1.0380369424819946
+FDE_pedestrian: 1.1494923830032349
+MR_car: 0.10268145279586927
+MR_pedestrian: 0.14994629430719655
+
+-------------- Planning --------------
+gt_car:4.503418636452432
+gt_pedestrian:2.099042781793319
+cnt_ade_car:3.520609494041805
+cnt_ade_pedestrian:1.020902520023442
+cnt_fde_car:3.329361203360031
+cnt_fde_pedestrian:0.9093572963469427
+hit_car:2.9874975581168197
+hit_pedestrian:0.7730025395585075
+fp_car:0.4069154131666341
+fp_pedestrian:0.18519242039460831
+ADE_car:2.848167896270752
+ADE_pedestrian:0.887195885181427
+FDE_car:3.4559998512268066
+FDE_pedestrian:1.0452992916107178
+MR_car:0.34186364524321156
+MR_pedestrian:0.13635475678843523
+plan_L2_1s:0.2861639973869987
+plan_L2_2s:0.5074519648855459
+plan_L2_3s:0.8119191328135881
+plan_obj_col_1s:0.0
+plan_obj_col_2s:0.0
+plan_obj_col_3s:0.0
+plan_obj_box_col_1s:0.0006837272904864231
+plan_obj_box_col_2s:0.0015139675717913655
+plan_obj_box_col_3s:0.0030604936509980984
+fut_valid_flag:1.0
+mAP: 0.2686
+mATE: 0.7072
+mASE: 0.3000
+mAOE: 0.6296
+mAVE: 0.5373
+mAAE: 0.2708
+NDS: 0.3898
+
+epoch 9:
+-------------- Planning --------------
+gt_car:4.503418636452432
+gt_pedestrian:2.099042781793319
+cnt_ade_car:3.5229537018949015
+cnt_ade_pedestrian:1.0238327798398124
+cnt_fde_car:3.33971478804454
+cnt_fde_pedestrian:0.921273686266849
+hit_car:2.977143973432311
+hit_pedestrian:0.7888259425669076
+fp_car:0.43309240085954287
+fp_pedestrian:0.18206680992381324
+ADE_car:2.8811638355255127
+ADE_pedestrian:0.8663902878761292
+FDE_car:3.540522575378418
+FDE_pedestrian:1.016761302947998
+MR_car:0.36257081461222895
+MR_pedestrian:0.1324477436999414
+plan_L2_1s:0.31814816458590617
+plan_L2_2s:0.564436284689187
+plan_L2_3s:0.8866668573931042
+plan_obj_col_1s:0.0
+plan_obj_col_2s:0.0
+plan_obj_col_3s:0.0
+plan_obj_box_col_1s:0.0006837272904864231
+plan_obj_box_col_2s:0.001220941590154327
+plan_obj_box_col_3s:0.0030930520856396766
+fut_valid_flag:1.0
+
+mAP: 0.2832
+mATE: 0.6677
+mASE: 0.3012
+mAOE: 0.5689
+mAVE: 0.4814
+mAAE: 0.2682
+NDS: 0.4129
+Eval time: 23.3s
+
+syn perception
+epoch 10:
+-------------- Motion Prediction --------------
+EPA_car: 0.5938489567518327
+EPA_pedestrian: 0.3326198231735691
+ADE_car: 0.8113144040107727
+ADE_pedestrian: 0.8528512120246887
+FDE_car: 1.0950398445129395
+FDE_pedestrian: 1.1609891653060913
+MR_car: 0.11606254025882766
+MR_pedestrian: 0.1524390243902439
+
+
+-------------- Planning --------------
+gt_car:4.503418636452432
+gt_pedestrian:2.099042781793319
+cnt_ade_car:3.52705606563782
+cnt_ade_pedestrian:1.0701308849384645
+cnt_fde_car:3.3360031256104707
+cnt_fde_pedestrian:0.9611252197694863
+hit_car:2.9488181285407307
+hit_pedestrian:0.814612228950967
+fp_car:0.4563391287360813
+fp_pedestrian:0.2004297714397343
+ADE_car:2.949660301208496
+ADE_pedestrian:0.9353033304214478
+FDE_car:3.6530563831329346
+FDE_pedestrian:1.1158559322357178
+MR_car:0.3871849970697402
+MR_pedestrian:0.14651299081851923
+plan_L2_1s:0.3329786449861209
+plan_L2_2s:0.5830938553725821
+plan_L2_3s:0.9053134088113768
+plan_obj_col_1s:0.0
+plan_obj_col_2s:0.0
+plan_obj_col_3s:0.0
+plan_obj_box_col_1s:0.0010744285993358079
+plan_obj_box_col_2s:0.0016116428990037117
+plan_obj_box_col_3s:0.003418636507740196
+fut_valid_flag:1.0
+
+mAP: 0.2715
+mATE: 0.6917
+mASE: 0.3068
+mAOE: 0.6034
+mAVE: 0.5729
+mAAE: 0.2805
+NDS: 0.3902
+
+epoch 9:
+
+
+-------------- Motion Prediction --------------
+EPA_car: 0.6070793389146749
+EPA_pedestrian: 0.32759422987436015
+ADE_car: 0.7871488928794861
+ADE_pedestrian: 0.8570664525032043
+FDE_car: 1.0643465518951416
+FDE_pedestrian: 1.1716804504394531
+MR_car: 0.10783025872408476
+MR_pedestrian: 0.15687885010266941
+
+-------------- Planning --------------
+gt_car:4.503418636452432
+gt_pedestrian:2.099042781793319
+cnt_ade_car:3.6212150810705217
+cnt_ade_pedestrian:1.0619261574526275
+cnt_fde_car:3.420394608321938
+cnt_fde_pedestrian:0.9513576870482516
+hit_car:3.051572572768119
+hit_pedestrian:0.8021097870677867
+fp_car:0.5397538581754249
+fp_pedestrian:0.1935924985348701
+ADE_car:2.9341511726379395
+ADE_pedestrian:0.9340181946754456
+FDE_car:3.6404852867126465
+FDE_pedestrian:1.114687204360962
+MR_car:0.3688220355538191
+MR_pedestrian:0.14924789998046492
+plan_L2_1s:0.38070155725436367
+plan_L2_2s:0.6433063063538998
+plan_L2_3s:0.9660073637743883
+plan_obj_col_1s:0.0
+plan_obj_col_2s:0.0
+plan_obj_col_3s:0.0
+plan_obj_box_col_1s:0.0003907013088493846
+plan_obj_box_col_2s:0.0008302402813049423
+plan_obj_box_col_3s:0.0028000261156464444
+fut_valid_flag:1.0
+
+mAP: 0.2801
+mATE: 0.6976
+mASE: 0.3002
+mAOE: 0.5995
+mAVE: 0.4745
+mAAE: 0.2666
+NDS: 0.4062
+
+epoch 8:
+-------------- Motion Prediction --------------
+EPA_car: 0.5947165227952977
+EPA_pedestrian: 0.3203350395532806
+ADE_car: 0.8062158823013306
+ADE_pedestrian: 0.8291163444519043
+FDE_car: 1.0902868509292603
+FDE_pedestrian: 1.123818039894104
+MR_car: 0.11870166393250527
+MR_pedestrian: 0.14656771799628943
+
+
+-------------- Planning --------------
+gt_car:4.503418636452432
+gt_pedestrian:2.099042781793319
+cnt_ade_car:3.5264700136745457
+cnt_ade_pedestrian:1.0595819495995311
+cnt_fde_car:3.3342449697206487
+cnt_fde_pedestrian:0.9476460246141825
+hit_car:2.938464543856222
+hit_pedestrian:0.8087517093182263
+fp_car:0.43074819300644657
+fp_pedestrian:0.23735104512600116
+ADE_car:2.928940773010254
+ADE_pedestrian:0.8983925580978394
+FDE_car:3.6352834701538086
+FDE_pedestrian:1.0649816989898682
+MR_car:0.39578042586442663
+MR_pedestrian:0.13889431529595625
+plan_L2_1s:0.312479815449732
+plan_L2_2s:0.5394206121239727
+plan_L2_3s:0.8443279657606599
+plan_obj_col_1s:0.0
+plan_obj_col_2s:0.0
+plan_obj_col_3s:3.255844337443258e-05
+plan_obj_box_col_1s:0.0012697792537605002
+plan_obj_box_col_2s:0.0017093182262160579
+plan_obj_box_col_3s:0.0032558443054227907
+fut_valid_flag:1.0
+
+mAP: 0.2747
+mATE: 0.6767
+mASE: 0.2956
+mAOE: 0.5710
+mAVE: 0.4967
+mAAE: 0.3048
+NDS: 0.4029
+
+epoch 7:
+-------------- Motion Prediction --------------
+EPA_car: 0.6120895328156856
+EPA_pedestrian: 0.3369939506747324
+ADE_car: 0.7795260548591614
+ADE_pedestrian: 0.82344651222229
+FDE_car: 1.0309802293777466
+FDE_pedestrian: 1.1119698286056519
+MR_car: 0.10315541138307284
+MR_pedestrian: 0.1467136150234742
+
+
+-------------- Planning --------------
+gt_car:4.503418636452432
+gt_pedestrian:2.099042781793319
+cnt_ade_car:3.5032232857980072
+cnt_ade_pedestrian:1.1183824965813636
+cnt_fde_car:3.3121703457706584
+cnt_fde_pedestrian:0.9986325454190271
+hit_car:2.9705020511818714
+hit_pedestrian:0.8521195546005079
+fp_car:0.35827310021488573
+fp_pedestrian:0.25024418831803086
+ADE_car:2.810861587524414
+ADE_pedestrian:0.944725513458252
+FDE_car:3.4147820472717285
+FDE_pedestrian:1.110449194908142
+MR_car:0.3416682945887869
+MR_pedestrian:0.14651299081851923
+plan_L2_1s:0.35792378117718576
+plan_L2_2s:0.5928515828825476
+plan_L2_3s:0.8866898909349008
+plan_obj_col_1s:0.0
+plan_obj_col_2s:0.0
+plan_obj_col_3s:0.0
+plan_obj_box_col_1s:0.0007814026176987692
+plan_obj_box_col_2s:0.0013186169173666732
+plan_obj_box_col_3s:0.00280002608944788
+fut_valid_flag:1.0
+
+mAP: 0.2784
+mATE: 0.7357
+mASE: 0.2956
+mAOE: 0.5796
+mAVE: 0.4849
+mAAE: 0.3047
+NDS: 0.3991
+
+syn prediction
+
+epoch 10
+-------------- Motion Prediction --------------
+EPA_car: 0.6137379082982692
+EPA_pedestrian: 0.32191717077710563
+ADE_car: 0.7730002403259277
+ADE_pedestrian: 0.8505807518959045
+FDE_car: 1.0340567827224731
+FDE_pedestrian: 1.1373083591461182
+MR_car: 0.10747935326276609
+MR_pedestrian: 0.14915693904020752
+
+
+-------------- Planning --------------
+gt_car:4.503418636452432
+gt_pedestrian:2.099042781793319
+cnt_ade_car:3.550498144168783
+cnt_ade_pedestrian:1.0111349873022075
+cnt_fde_car:3.3588591521781597
+cnt_fde_pedestrian:0.9036921273686267
+hit_car:2.9978511428013284
+hit_pedestrian:0.768900175815589
+fp_car:0.3938269193201797
+fp_pedestrian:0.15491306895878101
+ADE_car:2.831824779510498
+ADE_pedestrian:0.8775478601455688
+FDE_car:3.4732511043548584
+FDE_pedestrian:1.0277765989303589
+MR_car:0.3610080093768314
+MR_pedestrian:0.1347919515530377
+plan_L2_1s:0.33369163478459307
+plan_L2_2s:0.5863942390664921
+plan_L2_3s:0.9137379389886096
+plan_obj_col_1s:0.0
+plan_obj_col_2s:0.0
+plan_obj_col_3s:0.0
+plan_obj_box_col_1s:0.004102363742918539
+plan_obj_box_col_2s:0.004932604024223481
+plan_obj_box_col_3s:0.005372143092740441
+fut_valid_flag:1.0
+
+mAP: 0.2711
+mATE: 0.6766
+mASE: 0.3007
+mAOE: 0.6906
+mAVE: 0.5734
+mAAE: 0.2573
+NDS: 0.3857
+
+epoch 9
+
+-------------- Motion Prediction --------------
+EPA_car: 0.6007894850995532
+EPA_pedestrian: 0.3088878548161936
+ADE_car: 0.7875418066978455
+ADE_pedestrian: 0.8407315611839294
+FDE_car: 1.0594416856765747
+FDE_pedestrian: 1.1390907764434814
+MR_car: 0.11266779998827599
+MR_pedestrian: 0.14883401920438957
+
+
+-------------- Planning --------------
+gt_car:4.503418636452432
+gt_pedestrian:2.099042781793319
+cnt_ade_car:3.5221722992772024
+cnt_ade_pedestrian:0.954287946864622
+cnt_fde_car:3.332486813830826
+cnt_fde_pedestrian:0.8544637624536042
+hit_car:2.9570228560265677
+hit_pedestrian:0.7272904864231295
+fp_car:0.42352021879273294
+fp_pedestrian:0.13303379566321547
+ADE_car:2.853055000305176
+ADE_pedestrian:0.8205080628395081
+FDE_car:3.5305755138397217
+FDE_pedestrian:0.9733118414878845
+MR_car:0.3754639578042586
+MR_pedestrian:0.1271732760304747
+plan_L2_1s:0.3184005899927136
+plan_L2_2s:0.5843421294086276
+plan_L2_3s:0.941596132368366
+plan_obj_col_1s:0.0
+plan_obj_col_2s:0.0
+plan_obj_col_3s:0.0
+plan_obj_box_col_1s:0.0034186364524321157
+plan_obj_box_col_2s:0.005616331314709904
+plan_obj_box_col_3s:0.009279156123015256
+
+mAP: 0.2675
+mATE: 0.6803
+mASE: 0.3016
+mAOE: 0.6137
+mAVE: 0.4899
+mAAE: 0.2698
+NDS: 0.3982
+
+syn planning
+epoch 10:
+-------------- Motion Prediction --------------
+EPA_car: 0.6138680432047889
+EPA_pedestrian: 0.3119125174499767
+ADE_car: 0.7965865731239319
+ADE_pedestrian: 0.8366403579711914
+FDE_car: 1.0721933841705322
+FDE_pedestrian: 1.1238837242126465
+MR_car: 0.1060738157512351
+MR_pedestrian: 0.1447453954496208
+
+
+-------------- Planning --------------
+gt_car:4.503418636452432
+gt_pedestrian:2.099042781793319
+cnt_ade_car:3.556163313147099
+cnt_ade_pedestrian:1.010744285993358
+cnt_fde_car:3.3610080093768313
+cnt_fde_pedestrian:0.9015432701699551
+hit_car:3.004493065051768
+hit_pedestrian:0.7710490330142606
+fp_car:0.4016409454971674
+fp_pedestrian:0.1959367063879664
+ADE_car:2.9280502796173096
+ADE_pedestrian:0.8627055883407593
+FDE_car:3.6036508083343506
+FDE_pedestrian:1.0132298469543457
+MR_car:0.3565149443250635
+MR_pedestrian:0.13049423715569447
+plan_L2_1s:0.30245093073008916
+plan_L2_2s:0.533439691770288
+plan_L2_3s:0.843237087663228
+plan_obj_col_1s:0.0
+plan_obj_col_2s:0.0
+plan_obj_col_3s:0.0
+plan_obj_box_col_1s:0.0008790779449111154
+plan_obj_box_col_2s:0.0015628052353975385
+plan_obj_box_col_3s:0.004004688491390934
+fut_valid_flag:1.0
+
+mAP: 0.2685
+mATE: 0.7077
+mASE: 0.2906
+mAOE: 0.5903
+mAVE: 0.5073
+mAAE: 0.2426
+NDS: 0.4004
+
+syn perception + prediction
+epoch 10:
+-------------- Motion Prediction --------------
+EPA_car: 0.6059731922092569
+EPA_pedestrian: 0.3073522568636575
+ADE_car: 0.8242203593254089
+ADE_pedestrian: 0.8412363529205322
+FDE_car: 1.100594162940979
+FDE_pedestrian: 1.1366305351257324
+MR_car: 0.1081718022742002
+MR_pedestrian: 0.1490280777537797
+
+
+-------------- Planning --------------
+gt_car:4.503418636452432
+gt_pedestrian:2.099042781793319
+cnt_ade_car:3.5040046884157063
+cnt_ade_pedestrian:1.010744285993358
+cnt_fde_car:3.315686657550303
+cnt_fde_pedestrian:0.9044735299863255
+hit_car:2.9570228560265677
+hit_pedestrian:0.7696815784332878
+fp_car:0.38933385426841177
+fp_pedestrian:0.21254151201406524
+ADE_car:2.982668876647949
+ADE_pedestrian:0.8753374814987183
+FDE_car:3.6492254734039307
+FDE_pedestrian:1.0280522108078003
+MR_car:0.3586638015237351
+MR_pedestrian:0.1347919515530377
+plan_L2_1s:0.30424557679923764
+plan_L2_2s:0.5486749029388083
+plan_L2_3s:0.874865394003434
+plan_obj_col_1s:0.0
+plan_obj_col_2s:0.0
+plan_obj_col_3s:0.0
+plan_obj_box_col_1s:0.0007814026176987692
+plan_obj_box_col_2s:0.001172103926548154
+plan_obj_box_col_3s:0.0035488702987036356
+fut_valid_flag:1.0
+
+mAP: 0.2727
+mATE: 0.6914
+mASE: 0.2962
+mAOE: 0.6751
+mAVE: 0.4987
+mAAE: 0.2411
+NDS: 0.3961

@@ -48,7 +48,9 @@ def create_nuscenes_infos(root_path,
                           can_bus_root_path,
                           info_prefix,
                           version='v1.0-trainval',
-                          max_sweeps=10):
+                          max_sweeps=10,
+                          fut_ts=6,
+                          his_ts=2):
     """Create info file of nuscene dataset.
 
     Given the raw data, generate its related info file in pkl format.
@@ -104,7 +106,8 @@ def create_nuscenes_infos(root_path,
             len(train_scenes), len(val_scenes)))
 
     train_nusc_infos, val_nusc_infos = _fill_trainval_infos(
-        nusc, nusc_can_bus, train_scenes, val_scenes, test, max_sweeps=max_sweeps)
+        nusc, nusc_can_bus, train_scenes, val_scenes, test,
+        max_sweeps=max_sweeps, fut_ts=fut_ts, his_ts=his_ts)
 
     metadata = dict(version=version)
     if test:
@@ -398,120 +401,123 @@ def _fill_trainval_infos(nusc,
                     box_mot_yaw = np.arctan2(coord_diff[1], coord_diff[0]) + np.pi
                     gt_fut_goal[i] = box_mot_yaw // (np.pi / 4)  # 0-8: goal direction class
 
-            # get ego history traj (offset format)
-            ego_his_trajs = np.zeros((his_ts+1, 3))
-            ego_his_trajs_diff = np.zeros((his_ts+1, 3))
-            sample_cur = sample
-            for i in range(his_ts, -1, -1):
-                if sample_cur is not None:
-                    pose_mat = get_global_sensor_pose(sample_cur, nusc, inverse=False)
-                    ego_his_trajs[i] = pose_mat[:3, 3]
-                    has_prev = sample_cur['prev'] != ''
-                    has_next = sample_cur['next'] != ''
-                    if has_next:
-                        sample_next = nusc.get('sample', sample_cur['next'])
-                        pose_mat_next = get_global_sensor_pose(sample_next, nusc, inverse=False)
-                        ego_his_trajs_diff[i] = pose_mat_next[:3, 3] - ego_his_trajs[i]
-                    sample_cur = nusc.get('sample', sample_cur['prev']) if has_prev else None
-                else:
-                    ego_his_trajs[i] = ego_his_trajs[i+1] - ego_his_trajs_diff[i+1]
-                    ego_his_trajs_diff[i] = ego_his_trajs_diff[i+1]
-            
-            # global to ego at lcf
-            ego_his_trajs = ego_his_trajs - np.array(pose_record['translation'])
-            rot_mat = Quaternion(pose_record['rotation']).inverse.rotation_matrix
-            ego_his_trajs = np.dot(rot_mat, ego_his_trajs.T).T
-            # ego to lidar at lcf
-            ego_his_trajs = ego_his_trajs - np.array(cs_record['translation'])
-            rot_mat = Quaternion(cs_record['rotation']).inverse.rotation_matrix
-            ego_his_trajs = np.dot(rot_mat, ego_his_trajs.T).T
-            ego_his_trajs = ego_his_trajs[1:] - ego_his_trajs[:-1]
-
-            # get ego futute traj (offset format)
-            ego_fut_trajs = np.zeros((fut_ts+1, 3))
-            ego_fut_masks = np.zeros((fut_ts+1))
-            sample_cur = sample
-            for i in range(fut_ts+1):
+        # ===== ego features (always computed, even for test split) =====
+        # get ego history traj (offset format)
+        ego_his_trajs = np.zeros((his_ts+1, 3))
+        ego_his_trajs_diff = np.zeros((his_ts+1, 3))
+        sample_cur = sample
+        for i in range(his_ts, -1, -1):
+            if sample_cur is not None:
                 pose_mat = get_global_sensor_pose(sample_cur, nusc, inverse=False)
-                ego_fut_trajs[i] = pose_mat[:3, 3]
-                ego_fut_masks[i] = 1
-                if sample_cur['next'] == '':
-                    ego_fut_trajs[i+1:] = ego_fut_trajs[i]
-                    break
-                else:
-                    sample_cur = nusc.get('sample', sample_cur['next'])
-            # global to ego at lcf
-            ego_fut_trajs = ego_fut_trajs - np.array(pose_record['translation'])
-            rot_mat = Quaternion(pose_record['rotation']).inverse.rotation_matrix
-            ego_fut_trajs = np.dot(rot_mat, ego_fut_trajs.T).T
-            # ego to lidar at lcf
-            ego_fut_trajs = ego_fut_trajs - np.array(cs_record['translation'])
-            rot_mat = Quaternion(cs_record['rotation']).inverse.rotation_matrix
-            ego_fut_trajs = np.dot(rot_mat, ego_fut_trajs.T).T
-            # drive command according to final fut step offset from lcf
-            if ego_fut_trajs[-1][0] >= 2:
-                command = np.array([1, 0, 0])  # Turn Right
-            elif ego_fut_trajs[-1][0] <= -2:
-                command = np.array([0, 1, 0])  # Turn Left
+                ego_his_trajs[i] = pose_mat[:3, 3]
+                has_prev = sample_cur['prev'] != ''
+                has_next = sample_cur['next'] != ''
+                if has_next:
+                    sample_next = nusc.get('sample', sample_cur['next'])
+                    pose_mat_next = get_global_sensor_pose(sample_next, nusc, inverse=False)
+                    ego_his_trajs_diff[i] = pose_mat_next[:3, 3] - ego_his_trajs[i]
+                sample_cur = nusc.get('sample', sample_cur['prev']) if has_prev else None
             else:
-                command = np.array([0, 0, 1])  # Go Straight
-            # offset from lcf -> per-step offset
-            ego_fut_trajs = ego_fut_trajs[1:] - ego_fut_trajs[:-1]
+                ego_his_trajs[i] = ego_his_trajs[i+1] - ego_his_trajs_diff[i+1]
+                ego_his_trajs_diff[i] = ego_his_trajs_diff[i+1]
 
-            ### ego lcf feat (vx, vy, ax, ay, w, length, width, vel, steer), w: yaw角速度
-            ego_lcf_feat = np.zeros(9)
-            # 根据odom推算自车速度及加速度
-            _, _, ego_yaw = quart_to_rpy(pose_record['rotation'])
-            ego_pos = np.array(pose_record['translation'])
-            if pose_record_prev is not None:
-                _, _, ego_yaw_prev = quart_to_rpy(pose_record_prev['rotation'])
-                ego_pos_prev = np.array(pose_record_prev['translation'])
-            if pose_record_next is not None:
-                _, _, ego_yaw_next = quart_to_rpy(pose_record_next['rotation'])
-                ego_pos_next = np.array(pose_record_next['translation'])
-            assert (pose_record_prev is not None) or (pose_record_next is not None), 'prev token and next token all empty'
-            if pose_record_prev is not None:
-                ego_w = (ego_yaw - ego_yaw_prev) / 0.5
-                ego_v = np.linalg.norm(ego_pos[:2] - ego_pos_prev[:2]) / 0.5
-                ego_vx, ego_vy = ego_v * math.cos(ego_yaw + np.pi/2), ego_v * math.sin(ego_yaw + np.pi/2)
+        # global to ego at lcf
+        ego_his_trajs = ego_his_trajs - np.array(pose_record['translation'])
+        rot_mat = Quaternion(pose_record['rotation']).inverse.rotation_matrix
+        ego_his_trajs = np.dot(rot_mat, ego_his_trajs.T).T
+        # ego to lidar at lcf
+        ego_his_trajs = ego_his_trajs - np.array(cs_record['translation'])
+        rot_mat = Quaternion(cs_record['rotation']).inverse.rotation_matrix
+        ego_his_trajs = np.dot(rot_mat, ego_his_trajs.T).T
+        ego_his_trajs = ego_his_trajs[1:] - ego_his_trajs[:-1]
+
+        # get ego futute traj (offset format)
+        ego_fut_trajs = np.zeros((fut_ts+1, 3))
+        ego_fut_masks = np.zeros((fut_ts+1))
+        sample_cur = sample
+        for i in range(fut_ts+1):
+            pose_mat = get_global_sensor_pose(sample_cur, nusc, inverse=False)
+            ego_fut_trajs[i] = pose_mat[:3, 3]
+            ego_fut_masks[i] = 1
+            if sample_cur['next'] == '':
+                ego_fut_trajs[i+1:] = ego_fut_trajs[i]
+                break
             else:
-                ego_w = (ego_yaw_next - ego_yaw) / 0.5
-                ego_v = np.linalg.norm(ego_pos_next[:2] - ego_pos[:2]) / 0.5
-                ego_vx, ego_vy = ego_v * math.cos(ego_yaw + np.pi/2), ego_v * math.sin(ego_yaw + np.pi/2)
+                sample_cur = nusc.get('sample', sample_cur['next'])
+        # global to ego at lcf
+        ego_fut_trajs = ego_fut_trajs - np.array(pose_record['translation'])
+        rot_mat = Quaternion(pose_record['rotation']).inverse.rotation_matrix
+        ego_fut_trajs = np.dot(rot_mat, ego_fut_trajs.T).T
+        # ego to lidar at lcf
+        ego_fut_trajs = ego_fut_trajs - np.array(cs_record['translation'])
+        rot_mat = Quaternion(cs_record['rotation']).inverse.rotation_matrix
+        ego_fut_trajs = np.dot(rot_mat, ego_fut_trajs.T).T
+        # drive command according to final fut step offset from lcf
+        if ego_fut_trajs[-1][0] >= 2:
+            command = np.array([1, 0, 0])  # Turn Right
+        elif ego_fut_trajs[-1][0] <= -2:
+            command = np.array([0, 1, 0])  # Turn Left
+        else:
+            command = np.array([0, 0, 1])  # Go Straight
+        # offset from lcf -> per-step offset
+        ego_fut_trajs = ego_fut_trajs[1:] - ego_fut_trajs[:-1]
 
-            ref_scene = nusc.get("scene", sample['scene_token'])
-            try:
-                pose_msgs = nusc_can_bus.get_messages(ref_scene['name'],'pose')
-                steer_msgs = nusc_can_bus.get_messages(ref_scene['name'], 'steeranglefeedback')
-                pose_uts = [msg['utime'] for msg in pose_msgs]
-                steer_uts = [msg['utime'] for msg in steer_msgs]
-                ref_utime = sample['timestamp']
-                pose_index = locate_message(pose_uts, ref_utime)
-                pose_data = pose_msgs[pose_index]
-                steer_index = locate_message(steer_uts, ref_utime)
-                steer_data = steer_msgs[steer_index]
-                # initial speed
-                v0 = pose_data["vel"][0]  # [0] means longitudinal velocity  m/s
-                # curvature (positive: turn left)
-                steering = steer_data["value"]
-                # flip x axis if in left-hand traffic (singapore)
-                flip_flag = True if map_location.startswith('singapore') else False
-                if flip_flag:
-                    steering *= -1
-                Kappa = 2 * steering / 2.588
-            except:
-                delta_x = ego_his_trajs[-1, 0] + ego_fut_trajs[0, 0]
-                delta_y = ego_his_trajs[-1, 1] + ego_fut_trajs[0, 1]
-                v0 = np.sqrt(delta_x**2 + delta_y**2)
-                Kappa = 0
+        ### ego lcf feat (vx, vy, ax, ay, w, length, width, vel, steer), w: yaw角速度
+        ego_lcf_feat = np.zeros(9)
+        # 根据odom推算自车速度及加速度
+        _, _, ego_yaw = quart_to_rpy(pose_record['rotation'])
+        ego_pos = np.array(pose_record['translation'])
+        if pose_record_prev is not None:
+            _, _, ego_yaw_prev = quart_to_rpy(pose_record_prev['rotation'])
+            ego_pos_prev = np.array(pose_record_prev['translation'])
+        if pose_record_next is not None:
+            _, _, ego_yaw_next = quart_to_rpy(pose_record_next['rotation'])
+            ego_pos_next = np.array(pose_record_next['translation'])
+        assert (pose_record_prev is not None) or (pose_record_next is not None), 'prev token and next token all empty'
+        if pose_record_prev is not None:
+            ego_w = (ego_yaw - ego_yaw_prev) / 0.5
+            ego_v = np.linalg.norm(ego_pos[:2] - ego_pos_prev[:2]) / 0.5
+            ego_vx, ego_vy = ego_v * math.cos(ego_yaw + np.pi/2), ego_v * math.sin(ego_yaw + np.pi/2)
+        else:
+            ego_w = (ego_yaw_next - ego_yaw) / 0.5
+            ego_v = np.linalg.norm(ego_pos_next[:2] - ego_pos[:2]) / 0.5
+            ego_vx, ego_vy = ego_v * math.cos(ego_yaw + np.pi/2), ego_v * math.sin(ego_yaw + np.pi/2)
 
-            ego_lcf_feat[:2] = np.array([ego_vx, ego_vy]) #can_bus[13:15]
-            ego_lcf_feat[2:4] = can_bus[7:9]
-            ego_lcf_feat[4] = ego_w #can_bus[12]
-            ego_lcf_feat[5:7] = np.array([ego_length, ego_width])
-            ego_lcf_feat[7] = v0
-            ego_lcf_feat[8] = Kappa
+        ref_scene = nusc.get("scene", sample['scene_token'])
+        try:
+            pose_msgs = nusc_can_bus.get_messages(ref_scene['name'],'pose')
+            steer_msgs = nusc_can_bus.get_messages(ref_scene['name'], 'steeranglefeedback')
+            pose_uts = [msg['utime'] for msg in pose_msgs]
+            steer_uts = [msg['utime'] for msg in steer_msgs]
+            ref_utime = sample['timestamp']
+            pose_index = locate_message(pose_uts, ref_utime)
+            pose_data = pose_msgs[pose_index]
+            steer_index = locate_message(steer_uts, ref_utime)
+            steer_data = steer_msgs[steer_index]
+            # initial speed
+            v0 = pose_data["vel"][0]  # [0] means longitudinal velocity  m/s
+            # curvature (positive: turn left)
+            steering = steer_data["value"]
+            # flip x axis if in left-hand traffic (singapore)
+            flip_flag = True if map_location.startswith('singapore') else False
+            if flip_flag:
+                steering *= -1
+            Kappa = 2 * steering / 2.588
+        except:
+            delta_x = ego_his_trajs[-1, 0] + ego_fut_trajs[0, 0]
+            delta_y = ego_his_trajs[-1, 1] + ego_fut_trajs[0, 1]
+            v0 = np.sqrt(delta_x**2 + delta_y**2)
+            Kappa = 0
 
+        ego_lcf_feat[:2] = np.array([ego_vx, ego_vy]) #can_bus[13:15]
+        ego_lcf_feat[2:4] = can_bus[7:9]
+        ego_lcf_feat[4] = ego_w #can_bus[12]
+        ego_lcf_feat[5:7] = np.array([ego_length, ego_width])
+        ego_lcf_feat[7] = v0
+        ego_lcf_feat[8] = Kappa
+
+        # ===== info dict updates =====
+        if not test:
             info['gt_boxes'] = gt_boxes
             info['gt_names'] = names
             info['gt_velocity'] = velocity.reshape(-1, 2)
@@ -525,11 +531,11 @@ def _fill_trainval_infos(nusc,
             info['gt_agent_lcf_feat'] = agent_lcf_feat.astype(np.float32)
             info['gt_agent_fut_yaw'] = gt_fut_yaw.astype(np.float32)
             info['gt_agent_fut_goal'] = gt_fut_goal.astype(np.float32)
-            info['gt_ego_his_trajs'] = ego_his_trajs[:, :2].astype(np.float32)
-            info['gt_ego_fut_trajs'] = ego_fut_trajs[:, :2].astype(np.float32)
-            info['gt_ego_fut_masks'] = ego_fut_masks[1:].astype(np.float32)
-            info['gt_ego_fut_cmd'] = command.astype(np.float32)
-            info['gt_ego_lcf_feat'] = ego_lcf_feat.astype(np.float32)
+        info['gt_ego_his_trajs'] = ego_his_trajs[:, :2].astype(np.float32)
+        info['gt_ego_fut_trajs'] = ego_fut_trajs[:, :2].astype(np.float32)
+        info['gt_ego_fut_masks'] = ego_fut_masks[1:].astype(np.float32)
+        info['gt_ego_fut_cmd'] = command.astype(np.float32)
+        info['gt_ego_lcf_feat'] = ego_lcf_feat.astype(np.float32)
 
         if sample['scene_token'] in train_scenes:
             train_nusc_infos.append(info)
@@ -920,7 +926,9 @@ def nuscenes_data_prep(root_path,
                        version,
                        dataset_name,
                        out_dir,
-                       max_sweeps=10):
+                       max_sweeps=10,
+                       fut_ts=6,
+                       his_ts=2):
     """Prepare data related to nuScenes dataset.
 
     Related data consists of '.pkl' files recording basic infos,
@@ -935,7 +943,8 @@ def nuscenes_data_prep(root_path,
         max_sweeps (int): Number of input consecutive frames. Default: 10
     """
     create_nuscenes_infos(
-        root_path, out_dir, can_bus_root_path, info_prefix, version=version, max_sweeps=max_sweeps)
+        root_path, out_dir, can_bus_root_path, info_prefix, version=version,
+        max_sweeps=max_sweeps, fut_ts=fut_ts, his_ts=his_ts)
 
 
 parser = argparse.ArgumentParser(description='Data converter arg parser')
@@ -971,28 +980,43 @@ parser.add_argument(
 parser.add_argument('--extra-tag', type=str, default='kitti')
 parser.add_argument(
     '--workers', type=int, default=4, help='number of threads to be used')
+parser.add_argument(
+    '--his-ts', type=int, default=2,
+    help='number of past sample steps to record per sample (default: 2 = 1s)')
+parser.add_argument(
+    '--fut-ts', type=int, default=6,
+    help='number of future sample steps to record per sample (default: 6 = 3s)')
+parser.add_argument(
+    '--only', type=str, default=None, choices=[None, 'trainval', 'test'],
+    help='only run trainval or test conversion (default: both)')
 args = parser.parse_args()
 
 if __name__ == '__main__':
     if args.dataset == 'nuscenes' and args.version != 'v1.0-mini':
-        train_version = f'{args.version}-trainval'
-        nuscenes_data_prep(
-            root_path=args.root_path,
-            can_bus_root_path=args.canbus,
-            info_prefix=args.extra_tag,
-            version=train_version,
-            dataset_name='NuScenesDataset',
-            out_dir=args.out_dir,
-            max_sweeps=args.max_sweeps)
-        test_version = f'{args.version}-test'
-        nuscenes_data_prep(
-            root_path=args.root_path,
-            can_bus_root_path=args.canbus,
-            info_prefix=args.extra_tag,
-            version=test_version,
-            dataset_name='NuScenesDataset',
-            out_dir=args.out_dir,
-            max_sweeps=args.max_sweeps)
+        if args.only in (None, 'trainval'):
+            train_version = f'{args.version}-trainval'
+            nuscenes_data_prep(
+                root_path=args.root_path,
+                can_bus_root_path=args.canbus,
+                info_prefix=args.extra_tag,
+                version=train_version,
+                dataset_name='NuScenesDataset',
+                out_dir=args.out_dir,
+                max_sweeps=args.max_sweeps,
+                fut_ts=args.fut_ts,
+                his_ts=args.his_ts)
+        if args.only in (None, 'test'):
+            test_version = f'{args.version}-test'
+            nuscenes_data_prep(
+                root_path=args.root_path,
+                can_bus_root_path=args.canbus,
+                info_prefix=args.extra_tag,
+                version=test_version,
+                dataset_name='NuScenesDataset',
+                out_dir=args.out_dir,
+                max_sweeps=args.max_sweeps,
+                fut_ts=args.fut_ts,
+                his_ts=args.his_ts)
     elif args.dataset == 'nuscenes' and args.version == 'v1.0-mini':
         train_version = f'{args.version}'
         nuscenes_data_prep(
@@ -1002,4 +1026,6 @@ if __name__ == '__main__':
             version=train_version,
             dataset_name='NuScenesDataset',
             out_dir=args.out_dir,
-            max_sweeps=args.max_sweeps)
+            max_sweeps=args.max_sweeps,
+            fut_ts=args.fut_ts,
+            his_ts=args.his_ts)

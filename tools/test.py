@@ -34,6 +34,46 @@ import json
 import warnings
 warnings.filterwarnings("ignore")
 
+
+def _eager_init_llava_before_load_checkpoint(model):
+    """Initialize lazy LLaVA/LoRA modules before loading checkpoint."""
+    lazy_init_fn = getattr(model, '_lazy_init_llava', None)
+    if lazy_init_fn is None:
+        return
+    try:
+        inited = bool(lazy_init_fn())
+    except Exception as exc:
+        warnings.warn(f'Pre-checkpoint llava eager init failed: {exc}')
+        return
+    if not inited:
+        runtime_error = getattr(model, '_llava_runtime_error', None)
+        warnings.warn(
+            f'LLaVA eager init before checkpoint returned False. '
+            f'runtime_error={runtime_error}'
+        )
+
+
+def _save_test_run_metadata(cfg, args, jsonfile_prefix):
+    """Save config and checkpoint metadata alongside formatted test results."""
+    mmcv.mkdir_or_exist(jsonfile_prefix)
+
+    dumped_config_path = osp.join(jsonfile_prefix, osp.basename(args.config))
+    cfg.dump(dumped_config_path)
+
+    metadata_path = osp.join(jsonfile_prefix, 'test_run_info.json')
+    metadata = {
+        'config_path': osp.abspath(args.config),
+        'dumped_config_path': osp.abspath(dumped_config_path),
+        'checkpoint_path': osp.abspath(args.checkpoint),
+        'resolved_checkpoint_path': osp.realpath(args.checkpoint),
+        'timestamp': time.strftime('%Y-%m-%d %H:%M:%S', time.localtime()),
+        'eval': args.eval,
+        'cfg_options': args.cfg_options,
+    }
+    with open(metadata_path, 'w', encoding='utf-8') as f:
+        json.dump(metadata, f, ensure_ascii=False, indent=2)
+
+
 def parse_args():
     parser = argparse.ArgumentParser(
         description='MMDet test (and eval) a model')
@@ -212,6 +252,7 @@ def main():
     # build the model and load checkpoint
     cfg.model.train_cfg = None
     model = build_model(cfg.model, test_cfg=cfg.get('test_cfg'))
+    _eager_init_llava_before_load_checkpoint(model)
     fp16_cfg = cfg.get('fp16', None)
     if fp16_cfg is not None:
         wrap_fp16_model(model)
@@ -256,8 +297,12 @@ def main():
             else:
                 mmcv.dump(outputs['bbox_results'], args.out)
         kwargs = {} if args.eval_options is None else args.eval_options
-        kwargs['jsonfile_prefix'] = osp.join('test', args.config.split(
-            '/')[-1].split('.')[-2], time.ctime().replace(' ', '_').replace(':', '_'))
+        kwargs['jsonfile_prefix'] = osp.join(
+            'test',
+            args.config.split('/')[-1].split('.')[-2],
+            time.ctime().replace(' ', '_').replace(':', '_'))
+        _save_test_run_metadata(cfg, args, kwargs['jsonfile_prefix'])
+        print(f'\nsaved test metadata to {kwargs["jsonfile_prefix"]}')
         if args.format_only:
             dataset.format_results(outputs['bbox_results'], **kwargs)
 

@@ -1,3 +1,4 @@
+import re
 import numpy as np
 from numpy import random
 import mmcv
@@ -44,8 +45,8 @@ class CustomObjectRangeFilter(object):
         # using mask to index gt_labels_3d will cause bug when
         # len(gt_labels_3d) == 1, where mask=1 will be interpreted
         # as gt_labels_3d[1] and cause out of index error
-        gt_labels_3d = gt_labels_3d[mask.numpy().astype(np.bool)]
-        gt_attr_labels = gt_attr_labels[mask.numpy().astype(np.bool)]
+        gt_labels_3d = gt_labels_3d[mask.numpy().astype(bool)]
+        gt_attr_labels = gt_attr_labels[mask.numpy().astype(bool)]
 
         # limit rad to [-pi, pi]
         gt_bboxes_3d.limit_yaw(offset=0.5, period=2 * np.pi)
@@ -122,6 +123,7 @@ class PadMultiViewImage(object):
 
     def _pad_img(self, results):
         """Pad images according to ``self.size``."""
+        results['img_shape_before_pad'] = [img.shape for img in results['img']]
         if self.size is not None:
             padded_img = [mmcv.impad(
                 img, shape=self.size, pad_val=self.pad_val) for img in results['img']]
@@ -339,6 +341,7 @@ class CustomCollect3D(object):
 
     def __init__(self,
                  keys,
+                 optional_keys=(),
                  meta_keys=('filename', 'ori_shape', 'img_shape', 'lidar2img',
                             'depth2img', 'cam2img', 'pad_shape',
                             'scale_factor', 'flip', 'pcd_horizontal_flip',
@@ -349,6 +352,7 @@ class CustomCollect3D(object):
                             'can_bus',
                             )):
         self.keys = keys
+        self.optional_keys = set(optional_keys)
         self.meta_keys = meta_keys
 
     def __call__(self, results):
@@ -371,7 +375,10 @@ class CustomCollect3D(object):
 
         data['img_metas'] = DC(img_metas, cpu_only=True)
         for key in self.keys:
-            data[key] = results[key]
+            if key in results:
+                data[key] = results[key]
+            elif key not in self.optional_keys:
+                raise KeyError(f'{key} is not found in results')
         return data
 
     def __repr__(self):
@@ -399,6 +406,7 @@ class RandomScaleImageMultiViewImage(object):
         Returns:
             dict: Updated result dict.
         """
+        results['img_shape_before_scale'] = [img.shape for img in results['img']]
         rand_ind = np.random.permutation(range(len(self.scales)))[0]
         rand_scale = self.scales[rand_ind]
 
@@ -421,7 +429,345 @@ class RandomScaleImageMultiViewImage(object):
         repr_str = self.__class__.__name__
         repr_str += f'(size={self.scales}, '
         return repr_str
-    
+
+
+@PIPELINES.register_module()
+class PrepareDriveQAMosaic(object):
+    def __init__(
+        self,
+        enabled=True,
+        include_image=True,
+        tile_size=336,
+        marker_radius=4,
+        marker_color=(255, 64, 64),
+        sample_categories=('Perception', 'Prediction', 'Planning'),
+        sample_num_per_category=1,
+        camera_order=(
+            'CAM_FRONT_LEFT',
+            'CAM_FRONT',
+            'CAM_FRONT_RIGHT',
+            'CAM_BACK_LEFT',
+            'CAM_BACK',
+            'CAM_BACK_RIGHT',
+        ),
+    ):
+        self.enabled = enabled
+        self.include_image = include_image
+        self.tile_size = int(tile_size)
+        self.marker_radius = int(marker_radius)
+        self.marker_color = np.array(marker_color, dtype=np.uint8)
+        if isinstance(sample_categories, str):
+            sample_categories = (sample_categories,)
+        self.sample_categories = tuple(sample_categories)
+        self.sample_num_per_category = int(sample_num_per_category)
+        if self.sample_num_per_category < 0:
+            raise ValueError('sample_num_per_category must be >= 0.')
+        self.camera_order = tuple(camera_order)
+        self._coord_pattern = re.compile(
+            r'<\s*([^,>]+)\s*,\s*(CAM_[A-Z_]+)\s*,\s*([-+]?\d*\.?\d+)\s*,\s*([-+]?\d*\.?\d+)\s*>'
+        )
+
+    def _denormalize_img(self, img, img_norm_cfg):
+        if img_norm_cfg is None:
+            return np.clip(img, 0, 255).astype(np.uint8)
+        mean = np.array(img_norm_cfg.get('mean', [0.0, 0.0, 0.0]), dtype=np.float32)
+        std = np.array(img_norm_cfg.get('std', [1.0, 1.0, 1.0]), dtype=np.float32)
+        denorm = img.astype(np.float32) * std + mean
+        return np.clip(denorm, 0, 255).astype(np.uint8)
+
+    def _tile_position(self, camera_name):
+        camera_idx = self.camera_order.index(camera_name)
+        row = camera_idx // 3
+        col = camera_idx % 3
+        return row, col
+
+    def _build_camera_to_index(self, camera_names):
+        return {name: idx for idx, name in enumerate(camera_names)}
+
+    def _transform_coordinate(self, camera_name, x, y, camera_to_index, raw_shapes, scaled_shapes, pad_shapes):
+        if camera_name not in camera_to_index or camera_name not in self.camera_order:
+            return x, y, None
+
+        cam_idx = camera_to_index[camera_name]
+        raw_h, raw_w = raw_shapes[cam_idx][:2]
+        scaled_h, scaled_w = scaled_shapes[cam_idx][:2]
+        pad_h, pad_w = pad_shapes[cam_idx][:2]
+        if raw_w <= 0 or raw_h <= 0 or scaled_w <= 0 or scaled_h <= 0 or pad_w <= 0 or pad_h <= 0:
+            return x, y, None
+
+        scale_x = float(scaled_w) / float(raw_w)
+        scale_y = float(scaled_h) / float(raw_h)
+        x_proc = float(x) * scale_x
+        y_proc = float(y) * scale_y
+
+        row, col = self._tile_position(camera_name)
+        x_tile = x_proc / float(pad_w) * float(self.tile_size)
+        y_tile = y_proc / float(pad_h) * float(self.tile_size)
+        x_mosaic = x_tile + col * self.tile_size
+        y_mosaic = y_tile + row * self.tile_size
+        return x_mosaic, y_mosaic, (x_mosaic, y_mosaic)
+
+    def _transform_text(self, text, camera_to_index, raw_shapes, scaled_shapes, pad_shapes, collect_points=False):
+        points = []
+        if not isinstance(text, str):
+            return text, points
+
+        def replace(match):
+            obj_id, camera_name, x_str, y_str = match.groups()
+            x_mosaic, y_mosaic, point = self._transform_coordinate(
+                camera_name,
+                float(x_str),
+                float(y_str),
+                camera_to_index,
+                raw_shapes,
+                scaled_shapes,
+                pad_shapes,
+            )
+            if collect_points and point is not None:
+                points.append(point)
+            return f'<{obj_id},{camera_name},{x_mosaic:.1f},{y_mosaic:.1f}>'
+
+        return self._coord_pattern.sub(replace, text), points
+
+    def _draw_points(self, mosaic, points):
+        for x, y in points:
+            xi = int(round(x))
+            yi = int(round(y))
+            x0 = max(0, xi - self.marker_radius)
+            x1 = min(mosaic.shape[1], xi + self.marker_radius + 1)
+            y0 = max(0, yi - self.marker_radius)
+            y1 = min(mosaic.shape[0], yi + self.marker_radius + 1)
+            mosaic[y0:y1, x0:x1] = self.marker_color
+        return mosaic
+
+    def _sample_drive_qa(self, drive_qa):
+        samples = []
+        if not isinstance(drive_qa, dict) or self.sample_num_per_category == 0:
+            return samples
+        for category in self.sample_categories:
+            qa_group = drive_qa.get(category, None)
+            if not isinstance(qa_group, list) or len(qa_group) == 0:
+                continue
+            valid_qas = []
+            for qa_item in qa_group:
+                if not isinstance(qa_item, dict):
+                    continue
+                question = qa_item.get('Q')
+                answer = qa_item.get('A')
+                if not isinstance(question, str) or not isinstance(answer, str):
+                    continue
+                valid_qas.append(dict(question=question, answer=answer))
+            if len(valid_qas) == 0:
+                continue
+
+            sample_count = min(self.sample_num_per_category, len(valid_qas))
+            sampled_indices = np.atleast_1d(
+                random.choice(len(valid_qas), size=sample_count, replace=False)
+            ).tolist()
+            for qa_idx in sampled_indices:
+                qa_item = valid_qas[int(qa_idx)]
+                samples.append(
+                    dict(
+                        category=category,
+                        question=qa_item['question'],
+                        answer=qa_item['answer'],
+                    )
+                )
+        return samples
+
+    def __call__(self, results):
+        if not self.enabled:
+            return results
+
+        drive_qa = results.get('drive_qa', None)
+        sampled_qas = self._sample_drive_qa(drive_qa)
+        transformed_samples = [
+            dict(
+                category=sample['category'],
+                question=sample['question'],
+                answer=sample['answer'],
+                original_question=sample['question'],
+                original_answer=sample['answer'],
+            )
+            for sample in sampled_qas
+        ]
+
+        if len(transformed_samples) > 0:
+            results['drive_qa_samples'] = transformed_samples
+
+        if not self.include_image:
+            return results
+
+        camera_names = results.get('camera_names', None)
+        imgs = results.get('img', None)
+        if camera_names is None or imgs is None:
+            return results
+
+        camera_to_index = self._build_camera_to_index(camera_names)
+        raw_shapes = results.get('img_shape_before_scale', None)
+        if raw_shapes is None:
+            raw_shapes = [img.shape for img in imgs]
+        scaled_shapes = results.get('ori_shape', None)
+        if scaled_shapes is None:
+            scaled_shapes = [img.shape for img in imgs]
+        pad_shapes = results.get('pad_shape', None)
+        if pad_shapes is None:
+            pad_shapes = [img.shape for img in imgs]
+
+        img_norm_cfg = results.get('img_norm_cfg', None)
+        ordered_tiles = []
+        for camera_name in self.camera_order:
+            if camera_name not in camera_to_index:
+                ordered_tiles.append(np.zeros((self.tile_size, self.tile_size, 3), dtype=np.uint8))
+                continue
+            cam_idx = camera_to_index[camera_name]
+            tile = self._denormalize_img(imgs[cam_idx], img_norm_cfg)
+            tile = mmcv.imresize(tile, (self.tile_size, self.tile_size), return_scale=False)
+            ordered_tiles.append(tile.astype(np.uint8))
+
+        mosaic_rows = []
+        for row_idx in range(0, len(ordered_tiles), 3):
+            mosaic_rows.append(np.concatenate(ordered_tiles[row_idx:row_idx + 3], axis=1))
+        mosaic = np.concatenate(mosaic_rows, axis=0)
+
+        transformed_samples = []
+        marker_points = []
+        for sample in sampled_qas:
+            question_t, points = self._transform_text(
+                sample['question'],
+                camera_to_index,
+                raw_shapes,
+                scaled_shapes,
+                pad_shapes,
+                collect_points=True,
+            )
+            answer_t, _ = self._transform_text(
+                sample['answer'],
+                camera_to_index,
+                raw_shapes,
+                scaled_shapes,
+                pad_shapes,
+                collect_points=False,
+            )
+            marker_points.extend(points)
+            transformed_samples.append(
+                dict(
+                    category=sample['category'],
+                    question=question_t,
+                    answer=answer_t,
+                    original_question=sample['question'],
+                    original_answer=sample['answer'],
+                )
+            )
+
+        mosaic = self._draw_points(mosaic, marker_points)
+        results['llava_mosaic_img'] = mosaic
+        if len(transformed_samples) > 0:
+            results['drive_qa_samples'] = transformed_samples
+        return results
+
+
+@PIPELINES.register_module()
+class LoadDoScenesInstruction(object):
+    """Inject one doScenes natural-language instruction into the pipeline results.
+
+    The transform builds two indices once at construction:
+      * scene_token -> scene_name (from a precomputed JSON map)
+      * scene_name -> list[(instruction, instruction_type)] (from doScenes CSVs)
+    At call time it looks up the current sample's scene by
+    ``results['scene_token']`` and writes the chosen instruction to
+    ``results[instruction_key]`` (default ``ego_instruction``).
+
+    Args:
+        ann_dir (str): Path to the doScenes Annotations directory containing
+            CSV files with columns ``Scene Number``, ``Instruction Type``,
+            ``Instruction``.
+        scene_token_to_name_json (str): Path to a JSON file mapping each
+            nuScenes scene token to its scene name (e.g. ``scene-0036``).
+        mode (str): ``'random'`` picks one instruction per call (training);
+            ``'first'`` picks instructions deterministically (val/test).
+        instruction_key (str): Result key for the instruction string.
+        skip_if_missing (bool): When True, scenes without doScenes annotation
+            yield an empty instruction; when False the call raises.
+    """
+
+    def __init__(self,
+                 ann_dir,
+                 scene_token_to_name_json,
+                 mode='random',
+                 instruction_key='ego_instruction',
+                 skip_if_missing=True):
+        import csv
+        import glob
+        import json
+        import os
+
+        if mode not in ('random', 'first'):
+            raise ValueError(f'mode must be random|first, got {mode!r}')
+        self.mode = mode
+        self.instruction_key = instruction_key
+        self.skip_if_missing = bool(skip_if_missing)
+
+        with open(scene_token_to_name_json, 'r') as f:
+            self._token_to_name = json.load(f)
+
+        self._scene_to_inst = {}
+        files = sorted(glob.glob(os.path.join(ann_dir, '*.csv')))
+        if not files:
+            raise FileNotFoundError(
+                f'No doScenes CSVs found under {ann_dir}')
+        for path in files:
+            with open(path, newline='') as fh:
+                reader = csv.DictReader(fh)
+                for row in reader:
+                    raw = (row.get('Scene Number') or '').strip()
+                    inst = (row.get('Instruction') or '').strip()
+                    itype = (row.get('Instruction Type') or '').strip()
+                    if not raw or not inst:
+                        continue
+                    try:
+                        scene_num = int(float(raw))
+                    except ValueError:
+                        continue
+                    name = f'scene-{scene_num:04d}'
+                    self._scene_to_inst.setdefault(name, []).append(
+                        (inst, itype))
+
+    def _decode_type(self, code):
+        c = (code or '').strip().lower()
+        return {
+            'has_static_reference': 's' in c,
+            'has_dynamic_reference': 'd' in c,
+        }
+
+    def __call__(self, results):
+        scene_token = results.get('scene_token')
+        scene_name = self._token_to_name.get(scene_token) if scene_token else None
+        instructions = self._scene_to_inst.get(scene_name, []) if scene_name else []
+
+        if not instructions:
+            if not self.skip_if_missing:
+                raise KeyError(
+                    f'No doScenes instruction for scene_token={scene_token!r} '
+                    f'(scene_name={scene_name!r}).')
+            results[self.instruction_key] = ''
+            results[f'{self.instruction_key}_type'] = ''
+            results[f'{self.instruction_key}_present'] = False
+            results['has_static_reference'] = False
+            results['has_dynamic_reference'] = False
+            return results
+
+        if self.mode == 'random':
+            idx = int(random.randint(0, len(instructions)))
+        else:
+            idx = 0
+        inst, itype = instructions[idx]
+        results[self.instruction_key] = inst
+        results[f'{self.instruction_key}_type'] = itype
+        results[f'{self.instruction_key}_present'] = True
+        results.update(self._decode_type(itype))
+        return results
+
 
 @PIPELINES.register_module()
 class CustomPointsRangeFilter:

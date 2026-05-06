@@ -95,14 +95,14 @@ class CustomNuscenesBox:
     def rotation_matrix(self) -> np.ndarray:
         """
         Return a rotation matrix.
-        :return: <np.float: 3, 3>. The box's rotation matrix.
+        :return: <float: 3, 3>. The box's rotation matrix.
         """
         return self.orientation.rotation_matrix
 
     def translate(self, x: np.ndarray) -> None:
         """
         Applies a translation.
-        :param x: <np.float: 3, 1>. Translation in x, y, z direction.
+        :param x: <float: 3, 1>. Translation in x, y, z direction.
         """
         self.center += x
 
@@ -119,7 +119,7 @@ class CustomNuscenesBox:
         """
         Returns the bounding box corners.
         :param wlh_factor: Multiply w, l, h by a factor to scale the box.
-        :return: <np.float: 3, 8>. First four corners are the ones facing forward.
+        :return: <float: 3, 8>. First four corners are the ones facing forward.
             The last four are the ones facing backwards.
         """
         w, l, h = self.wlh * wlh_factor
@@ -144,7 +144,7 @@ class CustomNuscenesBox:
     def bottom_corners(self) -> np.ndarray:
         """
         Returns the four bottom corners.
-        :return: <np.float: 3, 4>. Bottom corners. First two face forward, last two face backwards.
+        :return: <float: 3, 4>. Bottom corners. First two face forward, last two face backwards.
         """
         return self.corners()[:, [2, 3, 7, 6]]
 

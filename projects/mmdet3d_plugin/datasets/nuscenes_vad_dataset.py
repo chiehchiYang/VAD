@@ -2,7 +2,7 @@ import os
 import json
 import copy
 import tempfile
-from typing import Dict, List
+from typing import Any, Dict, List, Optional, Set
 
 import numpy as np
 from mmdet.datasets import DATASETS
@@ -933,7 +933,7 @@ class v1CustomDetectionConfig:
         self.max_boxes_per_sample = max_boxes_per_sample
         self.mean_ap_weight = mean_ap_weight
 
-        self.class_names = self.class_range_y.keys()
+        self.class_names = list(self.class_range_y.keys())
 
     def __eq__(self, other):
         eq = True
@@ -981,6 +981,8 @@ class VADCustomNuScenesDataset(NuScenesDataset):
     r"""Custom NuScenes Dataset.
     """
     MAPCLASSES = ('divider',)
+    DRIVE_QA_MODES = ('normal', 'drivelm', 'drivelm_subset')
+
     def __init__(
         self,
         queue_length=4,
@@ -996,6 +998,10 @@ class VADCustomNuScenesDataset(NuScenesDataset):
         padding_value=-10000,
         use_pkl_result=False,
         custom_eval_version='vad_nusc_detection_cvpr_2019',
+        drive_qa=False,
+        drive_qa_ann_file=None,
+        drive_qa_mode='normal',
+        drive_qa_subset_file=None,
         *args,
         **kwargs
     ):
@@ -1033,6 +1039,235 @@ class VADCustomNuScenesDataset(NuScenesDataset):
                             fixed_ptsnum_per_line=map_fixed_ptsnum_per_line,
                             padding_value=self.padding_value)
         self.is_vis_on_test = True
+        self.drive_qa_mode = self._normalize_drive_qa_mode(drive_qa_mode)
+        self.drive_qa_subset_file = drive_qa_subset_file
+        self.full_data_infos = list(self.data_infos)
+        self.full_flag = np.array(self.flag, copy=True) if hasattr(self, 'flag') else None
+        self.visible_to_full_data_idx = list(range(len(self.full_data_infos)))
+        self.anchor_sample_tokens = {
+            info['token'] for info in self.full_data_infos if isinstance(info.get('token'), str)
+        }
+        if not self.test_mode and self.drive_qa_mode in ('drivelm', 'drivelm_subset'):
+            subset_tokens = self._load_subset_sample_tokens(drive_qa_subset_file)
+            self._apply_anchor_subset(subset_tokens)
+        else:
+            self.data_infos = list(self.full_data_infos)
+            if self.full_flag is not None:
+                self.flag = np.array(self.full_flag, copy=True)
+            elif not hasattr(self, 'flag'):
+                self.flag = np.zeros(len(self.data_infos), dtype=np.uint8)
+
+        self.drive_qa = bool(drive_qa or self.drive_qa_mode != 'normal')
+        self.drive_qa_ann_file = drive_qa_ann_file
+        if self.drive_qa:
+            if self.drive_qa_mode == 'drivelm':
+                self.drive_qa_by_token = self._load_drivelm_drive_qa_annotations(
+                    drive_qa_subset_file, valid_tokens=self.anchor_sample_tokens
+                )
+            else:
+                valid_tokens = self.anchor_sample_tokens if self.drive_qa_mode == 'drivelm_subset' else None
+                self.drive_qa_by_token = self._load_drive_qa_annotations(
+                    drive_qa_ann_file, valid_tokens=valid_tokens
+                )
+        else:
+            self.drive_qa_by_token = {}
+
+    def _normalize_drive_qa_mode(self, drive_qa_mode: Optional[str]) -> str:
+        mode = 'normal' if drive_qa_mode is None else str(drive_qa_mode).strip().lower().replace(' ', '_')
+        if mode not in self.DRIVE_QA_MODES:
+            raise ValueError(
+                f'Unsupported drive_qa_mode={drive_qa_mode!r}. '
+                f'Expected one of {self.DRIVE_QA_MODES}.'
+            )
+        return mode
+
+    def _iter_drivelm_key_frames(self, subset_path: Optional[str]):
+        if subset_path is None:
+            raise ValueError(
+                'drive_qa_subset_file must be provided when drive_qa_mode is '
+                '"drivelm" or "drivelm_subset".'
+            )
+
+        subset_path = osp.expanduser(subset_path)
+        if not osp.exists(subset_path):
+            raise FileNotFoundError(f'DriveLM subset file not found: {subset_path}')
+
+        with open(subset_path, 'r', encoding='utf-8') as f:
+            payload = json.load(f)
+
+        if not isinstance(payload, dict):
+            raise ValueError(
+                f'Expected DriveLM subset file {subset_path} to decode to dict, got {type(payload)}.'
+            )
+
+        for scene_token, scene_payload in payload.items():
+            if not isinstance(scene_payload, dict):
+                continue
+            key_frames = scene_payload.get('key_frames', None)
+            if not isinstance(key_frames, dict):
+                continue
+            for sample_token, frame_payload in key_frames.items():
+                if not isinstance(sample_token, str):
+                    continue
+                if not isinstance(frame_payload, dict):
+                    frame_payload = {}
+                yield scene_token, sample_token, frame_payload
+
+    def _load_subset_sample_tokens(self, subset_path: Optional[str]) -> Set[str]:
+        sample_tokens = {
+            sample_token for _, sample_token, _ in self._iter_drivelm_key_frames(subset_path)
+        }
+        if len(sample_tokens) == 0:
+            raise ValueError(f'No sample tokens found in DriveLM subset file: {subset_path}')
+        return sample_tokens
+
+    def _apply_anchor_subset(self, sample_tokens: Set[str]) -> None:
+        visible_to_full = [
+            idx for idx, info in enumerate(self.full_data_infos)
+            if info.get('token') in sample_tokens
+        ]
+        if len(visible_to_full) == 0:
+            raise ValueError('DriveLM subset filtering removed all training samples.')
+
+        self.visible_to_full_data_idx = visible_to_full
+        self.data_infos = [self.full_data_infos[idx] for idx in visible_to_full]
+        self.anchor_sample_tokens = {
+            info['token'] for info in self.data_infos if isinstance(info.get('token'), str)
+        }
+        if self.full_flag is not None:
+            self.flag = np.array(self.full_flag[visible_to_full], copy=True)
+        else:
+            self.flag = np.zeros(len(self.data_infos), dtype=np.uint8)
+
+    def _iter_drive_qa_rows(self, qa_path: str):
+        with open(qa_path, 'r', encoding='utf-8') as f:
+            for line_no, line in enumerate(f, start=1):
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    payload = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    raise ValueError(
+                        f'Invalid DriveQA JSONL row at line {line_no} in {qa_path}: {exc}'
+                    ) from exc
+
+                if isinstance(payload, dict):
+                    yield payload
+                elif isinstance(payload, list):
+                    for row in payload:
+                        if not isinstance(row, dict):
+                            raise ValueError(
+                                f'Expected DriveQA JSONL row to decode to dict/list[dict], got {type(row)}.'
+                            )
+                        yield row
+                else:
+                    raise ValueError(
+                        f'Expected DriveQA JSONL row to decode to dict/list[dict], got {type(payload)}.'
+                    )
+
+    @staticmethod
+    def _normalize_drive_qa_group(qa_group: Any) -> Optional[List[Dict[str, str]]]:
+        if not isinstance(qa_group, list):
+            return None
+
+        normalized = []
+        for qa_item in qa_group:
+            if not isinstance(qa_item, dict):
+                continue
+            question = qa_item.get('Q')
+            answer = qa_item.get('A')
+            if not isinstance(question, str) or not isinstance(answer, str):
+                continue
+            normalized.append(dict(Q=question, A=answer))
+
+        return normalized or None
+
+    def _load_drivelm_drive_qa_annotations(
+        self,
+        subset_path: Optional[str],
+        valid_tokens: Optional[Set[str]] = None,
+    ) -> Dict[str, Any]:
+        valid_token_set = set(valid_tokens) if valid_tokens is not None else None
+        category_map = {
+            'perception': 'Perception',
+            'prediction': 'Prediction',
+            'planning': 'Planning',
+        }
+
+        drive_qa_by_token = {}
+        for _, sample_token, frame_payload in self._iter_drivelm_key_frames(subset_path):
+            if valid_token_set is not None and sample_token not in valid_token_set:
+                continue
+            qa_payload = frame_payload.get('QA', None)
+            if not isinstance(qa_payload, dict):
+                continue
+
+            normalized_pairs = {}
+            for source_category, target_category in category_map.items():
+                normalized_group = self._normalize_drive_qa_group(qa_payload.get(source_category, None))
+                if normalized_group is not None:
+                    normalized_pairs[target_category] = normalized_group
+
+            if normalized_pairs:
+                drive_qa_by_token[sample_token] = normalized_pairs
+
+        return drive_qa_by_token
+
+    def _load_drive_qa_annotations(
+        self,
+        qa_path: Optional[str],
+        valid_tokens: Optional[Set[str]] = None,
+    ) -> Dict[str, Any]:
+        if qa_path is None:
+            raise ValueError('drive_qa_ann_file must be provided when drive_qa=True.')
+
+        qa_path = osp.expanduser(qa_path)
+        if not osp.exists(qa_path):
+            raise FileNotFoundError(f'DriveQA annotation file not found: {qa_path}')
+
+        valid_token_set = set(valid_tokens) if valid_tokens is not None else None
+        drive_qa_by_token = {}
+        for row in self._iter_drive_qa_rows(qa_path):
+            token = row.get('token')
+            if not isinstance(token, str):
+                continue
+            if valid_token_set is not None and token not in valid_token_set:
+                continue
+            if row.get('qa_pairs') is None:
+                continue
+            drive_qa_by_token[token] = row['qa_pairs']
+        return drive_qa_by_token
+
+    def _attach_drive_qa_to_metas(self, example, input_dict):
+        if not self.drive_qa or example is None:
+            return example
+        img_metas = example.get('img_metas', None)
+        if img_metas is None:
+            return example
+        drive_qa = input_dict.get('drive_qa', None)
+        self._set_drive_qa_on_img_metas(img_metas, drive_qa)
+        return example
+
+    def _set_drive_qa_on_img_metas(self, img_metas, drive_qa):
+        if img_metas is None:
+            return False
+
+        if hasattr(img_metas, 'data'):
+            return self._set_drive_qa_on_img_metas(img_metas.data, drive_qa)
+
+        if isinstance(img_metas, dict):
+            img_metas['drive_qa'] = drive_qa
+            img_metas['has_drive_qa'] = drive_qa is not None
+            return True
+
+        if isinstance(img_metas, (list, tuple)):
+            updated = False
+            for item in img_metas:
+                updated = self._set_drive_qa_on_img_metas(item, drive_qa) or updated
+            return updated
+
+        return False
 
     @classmethod
     def get_map_classes(cls, map_classes=None):
@@ -1123,20 +1358,22 @@ class VADCustomNuScenesDataset(NuScenesDataset):
             dict: Training data dict of the corresponding index.
         """
         data_queue = []
+        full_index = self.visible_to_full_data_idx[index]
 
         # temporal aug
-        prev_indexs_list = list(range(index-self.queue_length, index))
+        prev_indexs_list = list(range(full_index-self.queue_length, full_index))
         random.shuffle(prev_indexs_list)
         prev_indexs_list = sorted(prev_indexs_list[1:], reverse=True)
         ##
 
-        input_dict = self.get_data_info(index)
+        input_dict = self.get_full_data_info(full_index)
         if input_dict is None:
             return None
         frame_idx = input_dict['frame_idx']
         scene_token = input_dict['scene_token']
         self.pre_pipeline(input_dict)
         example = self.pipeline(input_dict)
+        example = self._attach_drive_qa_to_metas(example, input_dict)
         example = self.vectormap_pipeline(example,input_dict)
         if self.filter_empty_gt and \
                 ((example is None or ~(example['gt_labels_3d']._data != -1).any()) or \
@@ -1145,12 +1382,13 @@ class VADCustomNuScenesDataset(NuScenesDataset):
         data_queue.insert(0, example)
         for i in prev_indexs_list:
             i = max(0, i)
-            input_dict = self.get_data_info(i)
+            input_dict = self.get_full_data_info(i)
             if input_dict is None:
                 return None
             if input_dict['frame_idx'] < frame_idx and input_dict['scene_token'] == scene_token:
                 self.pre_pipeline(input_dict)
                 example = self.pipeline(input_dict)
+                example = self._attach_drive_qa_to_metas(example, input_dict)
                 example = self.vectormap_pipeline(example,input_dict)
                 if self.filter_empty_gt and \
                         (example is None or ~(example['gt_labels_3d']._data != -1).any()) and \
@@ -1172,6 +1410,7 @@ class VADCustomNuScenesDataset(NuScenesDataset):
         input_dict = self.get_data_info(index)
         self.pre_pipeline(input_dict)
         example = self.pipeline(input_dict)
+        example = self._attach_drive_qa_to_metas(example, input_dict)
         if self.is_vis_on_test:
             example = self.vectormap_pipeline(example, input_dict)
         return example
@@ -1207,21 +1446,8 @@ class VADCustomNuScenesDataset(NuScenesDataset):
         queue = queue[-1]
         return queue
 
-    def get_ann_info(self, index):
-        """Get annotation info according to the given index.
-
-        Args:
-            index (int): Index of the annotation data to get.
-
-        Returns:
-            dict: Annotation information consists of the following keys:
-
-                - gt_bboxes_3d (:obj:`LiDARInstance3DBoxes`): \
-                    3D ground truth bboxes
-                - gt_labels_3d (np.ndarray): Labels of ground truths.
-                - gt_names (list[str]): Class names of ground truths.
-        """
-        info = self.data_infos[index]
+    def _build_ann_info_from_info(self, info):
+        """Build annotation info from a single info record."""
         # filter out bbox containing no points
         if self.use_valid_flag:
             mask = info['valid_flag']
@@ -1242,7 +1468,7 @@ class VADCustomNuScenesDataset(NuScenesDataset):
             nan_mask = np.isnan(gt_velocity[:, 0])
             gt_velocity[nan_mask] = [0.0, 0.0]
             gt_bboxes_3d = np.concatenate([gt_bboxes_3d, gt_velocity], axis=-1)
-        
+
         if self.with_attr:
             gt_fut_trajs = info['gt_agent_fut_trajs'][mask]
             gt_fut_masks = info['gt_agent_fut_masks'][mask]
@@ -1259,7 +1485,7 @@ class VADCustomNuScenesDataset(NuScenesDataset):
             gt_bboxes_3d,
             box_dim=gt_bboxes_3d.shape[-1],
             origin=(0.5, 0.5, 0.5)).convert_to(self.box_mode_3d)
-        
+
         anns_results = dict(
             gt_bboxes_3d=gt_bboxes_3d,
             gt_labels_3d=gt_labels_3d,
@@ -1268,26 +1494,28 @@ class VADCustomNuScenesDataset(NuScenesDataset):
 
         return anns_results
 
-    def get_data_info(self, index):
-        """Get data info according to the given index.
+    def get_ann_info(self, index):
+        """Get annotation info according to the given index.
 
         Args:
-            index (int): Index of the sample data to get.
+            index (int): Index of the annotation data to get.
 
         Returns:
-            dict: Data information that will be passed to the data \
-                preprocessing pipelines. It includes the following keys:
+            dict: Annotation information consists of the following keys:
 
-                - sample_idx (str): Sample index.
-                - pts_filename (str): Filename of point clouds.
-                - sweeps (list[dict]): Infos of sweeps.
-                - timestamp (float): Sample timestamp.
-                - img_filename (str, optional): Image filename.
-                - lidar2img (list[np.ndarray], optional): Transformations \
-                    from lidar to different cameras.
-                - ann_info (dict): Annotation info.
+                - gt_bboxes_3d (:obj:`LiDARInstance3DBoxes`): \
+                    3D ground truth bboxes
+                - gt_labels_3d (np.ndarray): Labels of ground truths.
+                - gt_names (list[str]): Class names of ground truths.
         """
-        info = self.data_infos[index]
+        return self._build_ann_info_from_info(self.data_infos[index])
+
+    def get_full_ann_info(self, full_index):
+        """Get annotation info from the unfiltered full dataset index."""
+        return self._build_ann_info_from_info(self.full_data_infos[full_index])
+
+    def _build_input_dict_from_info(self, info, annos):
+        """Build the model input dict from a single info record."""
         # standard protocal modified from SECOND.Pytorch
         input_dict = dict(
             sample_idx=info['token'],
@@ -1311,6 +1539,8 @@ class VADCustomNuScenesDataset(NuScenesDataset):
             ego_fut_cmd=info['gt_ego_fut_cmd'],
             ego_lcf_feat=info['gt_ego_lcf_feat']
         )
+        if self.drive_qa:
+            input_dict['drive_qa'] = self.drive_qa_by_token.get(info['token'], None)
         # lidar to ego transform
         lidar2ego = np.eye(4).astype(np.float32)
         lidar2ego[:3, :3] = Quaternion(info["lidar2ego_rotation"]).rotation_matrix
@@ -1322,9 +1552,11 @@ class VADCustomNuScenesDataset(NuScenesDataset):
             lidar2img_rts = []
             lidar2cam_rts = []
             cam_intrinsics = []
+            camera_names = []
             input_dict["camera2ego"] = []
             input_dict["camera_intrinsics"] = []
             for cam_type, cam_info in info['cams'].items():
+                camera_names.append(cam_type)
                 image_paths.append(cam_info['data_path'])
                 # obtain lidar to image transformation matrix
                 lidar2cam_r = np.linalg.inv(cam_info['sensor2lidar_rotation'])
@@ -1341,7 +1573,7 @@ class VADCustomNuScenesDataset(NuScenesDataset):
 
                 cam_intrinsics.append(viewpad)
                 lidar2cam_rts.append(lidar2cam_rt.T)
-            
+
                 # camera to ego transform
                 camera2ego = np.eye(4).astype(np.float32)
                 camera2ego[:3, :3] = Quaternion(
@@ -1357,17 +1589,12 @@ class VADCustomNuScenesDataset(NuScenesDataset):
             input_dict.update(
                 dict(
                     img_filename=image_paths,
+                    camera_names=camera_names,
                     lidar2img=lidar2img_rts,
                     cam_intrinsic=cam_intrinsics,
                     lidar2cam=lidar2cam_rts,
                 ))
 
-        # NOTE: now we load gt in test_mode for evaluating
-        # if not self.test_mode:
-        #     annos = self.get_ann_info(index)
-        #     input_dict['ann_info'] = annos
-
-        annos = self.get_ann_info(index)
         input_dict['ann_info'] = annos
 
         rotation = Quaternion(input_dict['ego2global_rotation'])
@@ -1391,6 +1618,35 @@ class VADCustomNuScenesDataset(NuScenesDataset):
         input_dict['lidar2global'] = lidar2global
 
         return input_dict
+
+    def get_data_info(self, index):
+        """Get data info according to the given index.
+
+        Args:
+            index (int): Index of the sample data to get.
+
+        Returns:
+            dict: Data information that will be passed to the data \
+                preprocessing pipelines. It includes the following keys:
+
+                - sample_idx (str): Sample index.
+                - pts_filename (str): Filename of point clouds.
+                - sweeps (list[dict]): Infos of sweeps.
+                - timestamp (float): Sample timestamp.
+                - img_filename (str, optional): Image filename.
+                - lidar2img (list[np.ndarray], optional): Transformations \
+                    from lidar to different cameras.
+                - ann_info (dict): Annotation info.
+        """
+        info = self.data_infos[index]
+        annos = self.get_ann_info(index)
+        return self._build_input_dict_from_info(info, annos)
+
+    def get_full_data_info(self, full_index):
+        """Get data info from the unfiltered full dataset index."""
+        info = self.full_data_infos[full_index]
+        annos = self.get_full_ann_info(full_index)
+        return self._build_input_dict_from_info(info, annos)
 
     def __getitem__(self, idx):
         """Get item from infos according to the given index.

@@ -136,3 +136,22 @@ data/
 output*/
 test/
 vis/
+
+# external repos / submodules-like clones
+mmdetection3d/
+third_party/
+
+# debug / temp scratch
+tmp_*/
+scene_packet_debug/
+
+# editor / tool state
+.codex
+.codex/
+.vscode/
+
+# reference PDFs (large, prefer to keep out of repo)
+docs/ref/*.pdf
+
+# qwen3vl exploration (separate workstream)
+qwen3vl/

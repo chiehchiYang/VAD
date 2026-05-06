@@ -388,6 +388,8 @@ class VAD(MVXTwoStageDetector):
             map_bbox_result = self.map_pred2result(map_bboxes, map_scores, map_labels, map_pts)
             bbox_result.update(map_bbox_result)
             bbox_result['ego_fut_preds'] = outs['ego_fut_preds'][i].cpu()
+            if 'ego_feats' in outs and outs['ego_feats'] is not None:
+                bbox_result['ego_feats'] = outs['ego_feats'][i].cpu()
             bbox_result['ego_fut_cmd'] = ego_fut_cmd.cpu()
             bbox_results.append(bbox_result)
 

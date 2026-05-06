@@ -20,6 +20,121 @@ import os.path as osp
 from projects.mmdet3d_plugin.datasets.builder import build_dataloader
 from projects.mmdet3d_plugin.core.evaluation.eval_hooks import CustomDistEvalHook
 from projects.mmdet3d_plugin.datasets.builder import custom_build_dataset
+
+
+@HOOKS.register_module()
+class Fp16OptimizerHookWithGradCheck(Fp16OptimizerHook):
+    """Fp16 optimizer hook with first non-finite gradient diagnostics."""
+
+    @staticmethod
+    def _find_first_nonfinite_grad(model):
+        for name, param in model.named_parameters():
+            grad = param.grad
+            if grad is None:
+                continue
+            finite_mask = torch.isfinite(grad)
+            if finite_mask.all():
+                continue
+            total = int(grad.numel())
+            finite_num = int(finite_mask.sum().item())
+            nonfinite_num = total - finite_num
+            finite_ratio = float(finite_num / max(total, 1))
+            return {
+                "name": name,
+                "dtype": str(grad.dtype),
+                "shape": tuple(grad.shape),
+                "nonfinite_num": nonfinite_num,
+                "total": total,
+                "finite_ratio": finite_ratio,
+            }
+        return None
+
+    @staticmethod
+    def _find_nonfinite_log_vars(log_vars):
+        bad_items = []
+        if not isinstance(log_vars, dict):
+            return bad_items
+        for key, value in log_vars.items():
+            try:
+                value_f = float(value)
+            except Exception:
+                continue
+            if not np.isfinite(value_f):
+                bad_items.append((key, value_f))
+        return bad_items
+
+    def after_train_iter(self, runner) -> None:
+        # clear grads of last iteration
+        runner.model.zero_grad()
+        runner.optimizer.zero_grad()
+
+        self.loss_scaler.scale(runner.outputs['loss']).backward()
+        self.loss_scaler.unscale_(runner.optimizer)
+
+        loss_nonfinite = not torch.isfinite(runner.outputs['loss']).all()
+        grad_info = self._find_first_nonfinite_grad(runner.model)
+        if grad_info is not None:
+            runner.logger.warning(
+                "[GradCheck] first non-finite grad: "
+                f"name={grad_info['name']}, dtype={grad_info['dtype']}, shape={grad_info['shape']}, "
+                f"nonfinite={grad_info['nonfinite_num']}/{grad_info['total']}, "
+                f"finite_ratio={grad_info['finite_ratio']:.6f}, iter={runner.iter}"
+            )
+        if loss_nonfinite:
+            runner.logger.warning(
+                f"[GradCheck] non-finite total loss detected at iter={runner.iter}: "
+                f"loss={float(runner.outputs['loss'])}"
+            )
+
+        bad_log_vars = self._find_nonfinite_log_vars(runner.outputs.get('log_vars', None))
+        if len(bad_log_vars) > 0:
+            bad_log_str = ", ".join([f"{k}={v}" for k, v in bad_log_vars])
+            runner.logger.warning(
+                f"[GradCheck] non-finite log_vars at iter={runner.iter}: {bad_log_str}"
+            )
+
+        # Important: if loss/grad is non-finite, skip this optimization step.
+        # Avoid grad clipping with NaN/Inf grads, which can contaminate all grads.
+        if loss_nonfinite or grad_info is not None:
+            runner.model.zero_grad()
+            runner.optimizer.zero_grad()
+            self.loss_scaler.update(self._scale_update_param)
+            return
+
+        # grad clip
+        if self.grad_clip is not None:
+            grad_norm = self.clip_grads(runner.model.parameters())
+            if grad_norm is not None:
+                # Add grad norm to the logger
+                runner.log_buffer.update({'grad_norm': float(grad_norm)},
+                                         runner.outputs['num_samples'])
+        # backward and update scaler
+        self.loss_scaler.step(runner.optimizer)
+        self.loss_scaler.update(self._scale_update_param)
+
+        # save state_dict of loss_scaler
+        runner.meta.setdefault(
+            'fp16', {})['loss_scaler'] = self.loss_scaler.state_dict()
+
+
+def _eager_init_llava_before_optimizer(model, logger):
+    """Initialize lazy LLaVA/LoRA modules before optimizer construction."""
+    raw_model = model.module if hasattr(model, 'module') else model
+    lazy_init_fn = getattr(raw_model, '_lazy_init_llava', None)
+    if lazy_init_fn is None:
+        return
+    try:
+        inited = bool(lazy_init_fn())
+    except Exception as exc:
+        logger.warning(f'Pre-optimizer llava eager init failed: {exc}')
+        return
+    if inited:
+        logger.info('LLaVA eager init completed before optimizer build.')
+    else:
+        runtime_error = getattr(raw_model, '_llava_runtime_error', None)
+        logger.warning(f'LLaVA eager init before optimizer returned False. runtime_error={runtime_error}')
+
+
 def custom_train_detector(model,
                    dataset,
                    cfg,
@@ -87,6 +202,7 @@ def custom_train_detector(model,
 
 
     # build runner
+    _eager_init_llava_before_optimizer(model, logger)
     optimizer = build_optimizer(model, cfg.optimizer)
 
     if 'runner' not in cfg:
@@ -126,7 +242,7 @@ def custom_train_detector(model,
     # fp16 setting
     fp16_cfg = cfg.get('fp16', None)
     if fp16_cfg is not None:
-        optimizer_config = Fp16OptimizerHook(
+        optimizer_config = Fp16OptimizerHookWithGradCheck(
             **cfg.optimizer_config, **fp16_cfg, distributed=distributed)
     elif distributed and 'type' not in cfg.optimizer_config:
         optimizer_config = OptimizerHook(**cfg.optimizer_config)
@@ -192,4 +308,3 @@ def custom_train_detector(model,
     elif cfg.load_from:
         runner.load_checkpoint(cfg.load_from)
     runner.run(data_loaders, cfg.workflow)
-

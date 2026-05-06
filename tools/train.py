@@ -35,7 +35,6 @@ cv2.setNumThreads(1)
 import sys
 sys.path.append('')
 
-
 def parse_args():
     parser = argparse.ArgumentParser(description='Train a detector')
     parser.add_argument('config', help='train config file path')
